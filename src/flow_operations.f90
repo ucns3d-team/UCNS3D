@@ -374,11 +374,13 @@ contains
       end if
       rho = q(1)
       if (multispecies == 1) then
-         if (any(q(dimensiona + 3:dimensiona + 2 + nof_species) < 0.0e0)) return
-         if (any(q(dimensiona + 3 + nof_species:nof_variables) < 0.0e0)) return
-         if (sum(q(dimensiona + 3 + nof_species:nof_variables)) > 1.0e0) return
+         ! species bounds with a small tolerance (mp_bound_tol): partial densities >= -tol * rho,
+         ! volume fractions >= -tol and their sum <= 1 + tol
          call allaire_properties(q, rho, gm, pinf, stiff)
          if (rho <= tolsmall) return
+         if (any(q(dimensiona + 3:dimensiona + 2 + nof_species) < -mp_bound_tol * rho)) return
+         if (any(q(dimensiona + 3 + nof_species:nof_variables) < -mp_bound_tol)) return
+         if (sum(q(dimensiona + 3 + nof_species:nof_variables)) > 1.0e0 + mp_bound_tol) return
       end if
       thermal = q(dimensiona + 2) - 0.5e0 * sum(q(2:dimensiona + 1)**2) / rho
       if (realgas == 1) then
@@ -6526,5 +6528,217 @@ contains
          end do
       end do
    end subroutine dcons2dprim
+
+   subroutine averaging_cell_3d(i, wold, wnew)
+      implicit none
+!> @brief
+!> Running time average of the raw moments of one 3D cell: u_c_avg = wold * u_c_avg + wnew * (value now).
+!> Fluctuations are not formed here; every budget term follows in post-processing from these averages and from
+!> the averaged conserved variables u_c_val(:, ind1, :). Velocity and temperature gradients are the cell
+!> gradients rec_grads of the last flux evaluation, as used by the instantaneous wall output.
+!>
+!>  level 1   1      p                     2      T                  3-5    u, v, w (plain averages)
+!>            6-11   rho u_i u_j           (uu, vv, ww, uv, uw, vw)
+!>  level 2   12-21  rho u_i u_j u_k       (uuu, uuv, uuw, uvv, uvw, uww, vvv, vvw, vww, www)
+!>            22-24  p u_i                 25     p div(u)
+!>            26-31  tau_ij                (xx, yy, zz, xy, xz, yz), molecular viscosity only
+!>            32-34  tau_ij u_i            (j = x, y, z)             35     tau_ij du_i/dx_j
+!>            36-38  q_j = -k dT/dx_j      (real gas: translational and vibrational conduction)
+!>            39     rho T^2               40     p^2                41     rho^2
+!>            42     rho T                 43-45  rho u_j T
+!>  level 3   46-51  rho u_i u_j T         (uu, vv, ww, uv, uw, vw)  52     p T
+!>            53-55  p dT/dx_i             56-58  tau_ij dT/dx_j     59-61  q_j du_i/dx_j   (i = x, y, z)
+!>  level 4   62-67  p (du_i/dx_j + du_j/dx_i)                       (xx, yy, zz, xy, xz, yz)
+!>            68-73  tau_ik du_j/dx_k + tau_jk du_i/dx_k             (xx, yy, zz, xy, xz, yz)
+!>            74-91  tau_ik u_j            (ik = xx, yy, zz, xy, xz, yz; for each, j = x, y, z)
+!>  level 5   92-97  tau_ij T              (xx, yy, zz, xy, xz, yz)
+!>            98-106 q_j u_i               (j = x, y, z; for each, i = x, y, z)
+!>            107-109 u_i p div(u)         110-112 u_i tau_jk du_j/dx_k
+!>            113-115 rho u_j T^2          116-118 q_j T             119    q_j dT/dx_j
+!>            120    T p div(u)            121    T tau_jk du_j/dx_k
+#ifdef xpu
+!$omp declare target
+#endif
+      integer, intent(in) :: i
+      real, intent(in) :: wold, wnew
+      real :: s(avg_vol_l5)
+      real, dimension(1:gpu_max_nvar) :: qc, qd, qp
+      real :: rho, p, tt, pinf, gm, mu, kc, kv, divu
+      real :: u(3), g(3, 3), gt(3), gtv(3), tau(3, 3), qh(3)
+      integer :: a, b, c, k, m
+      integer, parameter :: pa(6) = [1, 2, 3, 1, 1, 2], pb(6) = [1, 2, 3, 2, 3, 3] ! xx, yy, zz, xy, xz, yz
+
+      qc(1:nof_variables) = u_c_val(i, 1, 1:nof_variables)
+      qd(1:nof_variables) = qc(1:nof_variables)
+      qp(1:nof_variables) = qc(1:nof_variables)
+      call cons2div(n, qd, pinf, gm)       ! velocities and temperature
+      call cons2prim(n, qp, pinf, gm)      ! pressure
+      rho = qp(1)
+      u(1:3) = qd(2:4)
+      tt = qd(5)
+      p = qp(5)
+
+      s(1) = p
+      s(2) = tt
+      s(3:5) = u(1:3)
+      s(6) = rho * u(1) * u(1); s(7) = rho * u(2) * u(2); s(8) = rho * u(3) * u(3)
+      s(9) = rho * u(1) * u(2); s(10) = rho * u(1) * u(3); s(11) = rho * u(2) * u(3)
+
+      if (avg_level .ge. 2) then
+         do a = 1, 3
+            do b = 1, 3
+               g(a, b) = rec_grads(i, a, b)     ! du_a/dx_b
+            end do
+            gt(a) = rec_grads(i, 4, a)          ! dT/dx_a
+         end do
+         divu = g(1, 1) + g(2, 2) + g(3, 3)
+         call molecular_transport(n, qc, mu, kc)
+         kv = 0.0e0; gtv = 0.0e0
+         if (realgas .eq. 1) then
+            call realgas_wall_heat_transport(n, qc, kc, kv)
+            do a = 1, 3
+               gtv(a) = rec_grads(i, 5, a)      ! dTv/dx_a
+            end do
+         end if
+         do a = 1, 3
+            do b = 1, 3
+               tau(a, b) = mu * (g(a, b) + g(b, a))
+            end do
+            tau(a, a) = tau(a, a) - (2.0e0 / 3.0e0) * mu * divu
+            qh(a) = -kc * gt(a) - kv * gtv(a)
+         end do
+
+         k = 11
+         do a = 1, 3
+            do b = a, 3
+               do c = b, 3
+                  k = k + 1
+                  s(k) = rho * u(a) * u(b) * u(c)
+               end do
+            end do
+         end do
+         s(22:24) = p * u(1:3)
+         s(25) = p * divu
+         s(26) = tau(1, 1); s(27) = tau(2, 2); s(28) = tau(3, 3)
+         s(29) = tau(1, 2); s(30) = tau(1, 3); s(31) = tau(2, 3)
+         s(35) = 0.0e0
+         do b = 1, 3
+            s(31 + b) = tau(1, b) * u(1) + tau(2, b) * u(2) + tau(3, b) * u(3)
+            s(35) = s(35) + tau(1, b) * g(1, b) + tau(2, b) * g(2, b) + tau(3, b) * g(3, b)
+         end do
+         s(36:38) = qh(1:3)
+         s(39) = rho * tt * tt
+         s(40) = p * p
+         s(41) = rho * rho
+         s(42) = rho * tt
+         s(43:45) = rho * tt * u(1:3)
+
+         if (avg_level .ge. 3) then
+            s(46) = s(6) * tt; s(47) = s(7) * tt; s(48) = s(8) * tt
+            s(49) = s(9) * tt; s(50) = s(10) * tt; s(51) = s(11) * tt
+            s(52) = p * tt
+            s(53:55) = p * gt(1:3)
+            do a = 1, 3
+               s(55 + a) = tau(a, 1) * gt(1) + tau(a, 2) * gt(2) + tau(a, 3) * gt(3)
+               s(58 + a) = qh(1) * g(a, 1) + qh(2) * g(a, 2) + qh(3) * g(a, 3)
+            end do
+         end if
+
+         if (avg_level .ge. 4) then
+            do m = 1, 6
+               a = pa(m); b = pb(m)
+               s(61 + m) = p * (g(a, b) + g(b, a))
+               s(67 + m) = 0.0e0
+               do k = 1, 3
+                  s(67 + m) = s(67 + m) + tau(a, k) * g(b, k) + tau(b, k) * g(a, k)
+                  s(73 + 3 * (m - 1) + k) = tau(a, b) * u(k)
+               end do
+            end do
+         end if
+
+         if (avg_level .ge. 5) then
+            do m = 1, 6
+               s(91 + m) = tau(pa(m), pb(m)) * tt
+            end do
+            do a = 1, 3
+               do b = 1, 3
+                  s(97 + 3 * (a - 1) + b) = qh(a) * u(b)
+               end do
+            end do
+            s(107:109) = u(1:3) * s(25)
+            s(110:112) = u(1:3) * s(35)
+            s(113:115) = s(43:45) * tt
+            s(116:118) = qh(1:3) * tt
+            s(119) = qh(1) * gt(1) + qh(2) * gt(2) + qh(3) * gt(3)
+            s(120) = tt * s(25)
+            s(121) = tt * s(35)
+         end if
+      end if
+
+      do k = 1, nof_avg_vol
+         u_c_avg(i, k) = wold * u_c_avg(i, k) + wnew * s(k)
+      end do
+   end subroutine averaging_cell_3d
+
+   subroutine averaging_wall_3d(iw, wold, wnew)
+      implicit none
+!> @brief
+!> Running time average at one wall face: 1 p, 2 p^2, 3-5 ssx, ssy, ssz, 6-8 their squares, 9 q, 10 q^2.
+!> Pressure is the value of the wall cell; shear and heat flux are the instantaneous shear_x/y/z and heat_x values
+!> (the 'ssx', 'ssy', 'ssz' and 'q_heat' of the surface output), so the averages are of the stresses themselves and
+!> not the stresses of the averaged flow.
+#ifdef xpu
+!$omp declare target
+#endif
+      integer, intent(in) :: iw
+      real, intent(in) :: wold, wnew
+      real :: s(nof_avg_wall), sx, sy, sz, qw, pinf, gm
+      real, dimension(1:gpu_max_nvar) :: qp
+      integer :: i, f, k
+
+      i = avg_wall_cell(iw)
+      f = avg_wall_face(iw)
+      qp(1:nof_variables) = u_c_val(i, 1, 1:nof_variables)
+      call cons2prim(n, qp, pinf, gm)
+      sx = 0.0e0; sy = 0.0e0; sz = 0.0e0; qw = 0.0e0
+      if (itestcase .eq. 4) then
+         call shear_x(i, f, sx)
+         call shear_y(i, f, sy)
+         call shear_z(i, f, sz)
+         call heat_x(i, f, qw)
+      end if
+      s(1) = qp(5); s(2) = qp(5) * qp(5)
+      s(3) = sx; s(4) = sy; s(5) = sz
+      s(6) = sx * sx; s(7) = sy * sy; s(8) = sz * sz
+      s(9) = qw; s(10) = qw * qw
+      do k = 1, nof_avg_wall
+         u_w_avg(iw, k) = wold * u_w_avg(iw, k) + wnew * s(k)
+      end do
+   end subroutine averaging_wall_3d
+
+   subroutine averaging_derive_3d
+      implicit none
+!> @brief
+!> Host only, before any averaged output or checkpoint: Favre stresses from the raw moments,
+!> R_ij = <rho u_i u_j>/<rho> - u~_i u~_j with u~ = <rho u>/<rho>. u_c_rms(:, 1:3) holds sqrt(R_ii) and
+!> u_c_rms(:, 4:6) holds R_uv, R_uw, R_vw, the layout the output routines already use.
+      integer :: i
+      real :: rm, ut(3)
+      if (.not. allocated(u_c_avg)) return
+      do i = 1, size(u_c_avg, 1)
+         rm = u_c_val(i, ind1, 1)
+         if (rm .gt. 0.0e0) then
+            ut(1:3) = u_c_val(i, ind1, 2:4) / rm
+            u_c_rms(i, 1) = sqrt(max(u_c_avg(i, 6) / rm - ut(1) * ut(1), 0.0e0))
+            u_c_rms(i, 2) = sqrt(max(u_c_avg(i, 7) / rm - ut(2) * ut(2), 0.0e0))
+            u_c_rms(i, 3) = sqrt(max(u_c_avg(i, 8) / rm - ut(3) * ut(3), 0.0e0))
+            u_c_rms(i, 4) = u_c_avg(i, 9) / rm - ut(1) * ut(2)
+            u_c_rms(i, 5) = u_c_avg(i, 10) / rm - ut(1) * ut(3)
+            u_c_rms(i, 6) = u_c_avg(i, 11) / rm - ut(2) * ut(3)
+         else
+            u_c_rms(i, 1:6) = 0.0e0
+         end if
+      end do
+   end subroutine averaging_derive_3d
 
 end module flow_operations

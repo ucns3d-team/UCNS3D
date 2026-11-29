@@ -252,7 +252,7 @@ contains
       end if
       do sweep = 1, 10
          if (relax == 1) then
-            call exhboundhigher2(n)
+            call exhboundhigher2_timed(n)
             call implicit_snapshot_impdu(ncells)
             call implicit_sweep_range(n, 1, ncells, 0, low_storage, .false.)
          else
@@ -262,15 +262,35 @@ contains
                first = sweep_offset(lev); last = sweep_offset(lev + 1) - 1
                call implicit_sweep_range(n, first, last, 1, low_storage, .true.)
             end do
-            call exhboundhigher2(n)
+            call exhboundhigher2_timed(n)
             do lev = sweep_levels, 1, -1
                first = sweep_offset(lev); last = sweep_offset(lev + 1) - 1
                call implicit_sweep_range(n, first, last, 2, low_storage, .true.)
             end do
-            call exhboundhigher2(n)
+            call exhboundhigher2_timed(n)
          end if
       end do
    end subroutine relaxation
+
+   subroutine exhboundhigher2_timed(n)
+      ! exhboundhigher2, with its time added to prace_imph when statistics are on (dual time statistics)
+      implicit none
+      integer, intent(in) :: n
+      if (statistics .eq. 1) then
+         !$omp barrier
+         !$omp master
+         pr_th = mpi_wtime()
+         !$omp end master
+      end if
+      call exhboundhigher2(n)
+      if (statistics .eq. 1) then
+         !$omp barrier
+         !$omp master
+         prace_imph = prace_imph + (mpi_wtime() - pr_th)
+         !$omp end master
+         !$omp barrier
+      end if
+   end subroutine exhboundhigher2_timed
 
    subroutine implicit_prepare_cell(n, i)
       implicit none

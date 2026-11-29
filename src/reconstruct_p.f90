@@ -5904,6 +5904,9 @@ contains
                            if (realgas .eq. 0) then
                               do iex = 1, nof_variables
                                  if ((iex .ge. 2) .and. (iex .le. dimensiona + 1)) cycle
+                                 ! species variables can be exactly zero, so a relative jump is meaningless: their bounds are
+                                 ! checked in conservative_state_valid with the tolerance mp_bound_tol
+                                 if ((multispecies .eq. 1) .and. (iex .gt. dimensiona + 2)) cycle
 
                                  if (((abs(leftv(iex) - rightv(iex))) .ge. (jump_cond * rightv(iex)))) then
                                     reduce1 = 1
@@ -6058,6 +6061,9 @@ contains
                         if (realgas .eq. 0) then
                            do iex = 1, nof_variables
                               if ((iex .ge. 2) .and. (iex .le. dimensiona + 1)) cycle
+                              ! species variables can be exactly zero, so a relative jump is meaningless: their bounds are
+                              ! checked in conservative_state_valid with the tolerance mp_bound_tol
+                              if ((multispecies .eq. 1) .and. (iex .gt. dimensiona + 2)) cycle
 
                               if (((abs(leftv(iex) - rightv(iex))) .ge. (jump_cond * rightv(iex)))) then
                                  reduce1 = 1

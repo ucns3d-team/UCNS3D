@@ -211,6 +211,19 @@ module declaration
    integer :: cflramp !cfl ramping activated for implicit time stepping
    integer :: averaging !flag for activating averaging of transient data
    integer :: average_restart !flag for having a restart file with the averaged solution
+   ! ---- 3D time-averaged statistics (raw moments; fluctuations are formed in post-processing) ----
+   ! avg_level is internal: 5 (everything) for viscous runs, 1 for inviscid runs. The kernel is written in blocks:
+   ! 1 means and Favre stresses, 2 adds the terms of the turbulent
+   ! kinetic energy and mean total energy budgets, 3 adds the terms of the turbulent heat-flux budget, 4 adds the
+   ! pressure-strain, dissipation and viscous-diffusion tensors of the budgets of the individual Reynolds stresses,
+   ! 5 adds the molecular diffusion and compressibility terms of the heat-flux budget and the temperature-variance
+   ! budget
+   integer :: avg_level
+   integer :: nof_avg_vol   ! number of volume statistics stored per cell for the selected level
+   integer :: avg_nwall     ! number of wall faces owned by this rank
+   integer, parameter :: avg_vol_l1 = 11, avg_vol_l2 = 45, avg_vol_l3 = 61, avg_vol_l4 = 91, avg_vol_l5 = 121
+   integer, parameter :: nof_avg_wall = 10 ! p, p^2, ssx, ssy, ssz, ssx^2, ssy^2, ssz^2, q, q^2
+   real :: avg_time_restart ! averaging time read from RESTARTAV.dat (negative when none was read)
    integer :: prev_turbmodel !flag of previous turbulence model in case of a restart file
    integer :: iforce !index on how often to compute the forces
    integer :: boundtype !type of boundary condition supersonic,  subsonic
@@ -299,10 +312,10 @@ module declaration
    integer :: wkdum1, wkdum2, write_variables_w, write_variables_av_w, wnodes_part
    integer :: datatypex, datatypey, datatypez, datatypexx, datatypeyy, datatypeint
    integer, dimension(1) :: kdum3
-   character(len=25) :: variable_names(20), variable_names_av(20)
+   character(len=25) :: variable_names(20), variable_names_av(192)
    integer :: wdatatypex, wdatatypey, wdatatypez, wdatatypexx, wdatatypeyy, wdatatypeint
    integer, dimension(1) :: wkdum3
-   character(len=25) :: variable_names_w(20), variable_names_av_w(20)
+   character(len=25) :: variable_names_w(20), variable_names_av_w(40)
    integer :: kloopx, iloopx, totwallsc, iwmaxe
    integer, allocatable, dimension(:) :: wallit, offsetwall, wall_nodes, wallcx, offsetwc, offsetwc_g, wallcx_g, wallshape, &
       & wallshape_g, wallshape_g2
@@ -332,6 +345,7 @@ module declaration
    real :: transition_location, transition_ramp_length
    real :: prace_t1, prace_t2, prace_t3, prace_t4, prace_t5, prace_t6, prace_t7, prace_t8, prace_t9, pr_t1, pr_t2, pr_t3, pr_t4, &
       & pr_t5, pr_t6, pr_t7, pr_t8, prace_tx1, prace_tx2, prace_tx3
+   real :: prace_imph, pr_th ! statistics, dual time (method 11): halo time inside the implicit sweeps, accumulated per step
 !------------------start bleed parameters-------------------!
    integer :: bleed_number, bleed, bleed_type
    real, allocatable, dimension(:, :) :: bleed_start, bleed_end
@@ -827,6 +841,9 @@ module declaration
    ! (cell, stage, variable, coefficient): mean flow variables for each dof of DG with weak filter
    real, allocatable :: u_cw_valdg(:, :, :, :)
    real, allocatable :: u_c_rms(:, :) ! (cell, variable): time averaged rms
+   real, allocatable :: u_c_avg(:, :) ! (cell, statistic): 3D time averages of the raw moments, see averaging_cell_3d
+   real, allocatable :: u_w_avg(:, :) ! (wall face, statistic): 3D time averages at the wall faces, see averaging_wall_3d
+   integer, allocatable :: avg_wall_cell(:), avg_wall_face(:) ! (wall face): local cell and face of each wall face
    real, allocatable :: u_c_br2_aux_var(:, :, :, :) ! (cell, coefficient, variable, direction): BR2 aux variables
    real, allocatable :: m_1_val(:, :, :) ! (cell, coefficient, coefficient): dg mass matrices
    real, allocatable :: rhs_val(:, :) ! (cell, variable): rhs of mean flow variables
@@ -916,9 +933,12 @@ module declaration
    real, allocatable :: ielem_hllsw(:) ! (kmaxe)  hll fraction of the hybrid hll-hllc solver (iriemann 8)
    logical :: recon_current = .false. ! u_c_val(:,1,:) already exchanged and reconstructed (tgv diagnostic): the next
                                       ! call_flux_subroutines_3d skips exchange_higher and arbitrary_order once
-   real, allocatable :: hllsw_p(:,:), hllsw_halo(:), hllsw_send(:) ! hybrid hll-hllc: cell pressure (:,0) and velocity (:,1:dim), halo copies, send buffer
+   real, allocatable :: hllsw_p(:,:), hllsw_halo(:), hllsw_send(:) ! hybrid hll-hllc: cell pressure (:,0), velocity (:,1:dim) and density (:,dim+1), halo copies, send buffer
    real :: hllsw_lo = 0.5e0, hllsw_hi = 4.0e0 ! hybrid hll-hllc: relative pressure jump (pmax/pmin - 1) across a face where hll
                                               ! starts / is fully on; strong shocks only, so contacts and shear layers keep hllc
+   real, parameter :: hllsw_rh = 0.3e0 ! hybrid hll-hllc: a compressed face counts as a shock only if its normal velocity
+   real, parameter :: mp_bound_tol = 1.0e-6   ! multispecies (Allaire): allowed overshoot of the species bounds in the reconstruction checks
+                                       ! jump is at least this fraction of the shock (rankine-hugoniot) value
    real, allocatable :: ielem_dtl(:) ! (kmaxe)  local time step size
    real, allocatable :: ielem_er(:) ! (kmaxe)  adda components
    real, allocatable :: ielem_er1(:) ! (kmaxe)  adda components
@@ -1148,6 +1168,7 @@ module declaration
 !$omp declare target (wnodes_part, wpart1_end, wpart2_end, wpart3_end, wpart4_end, wpart5_end, write_variables, &
 !$omp& write_variables_av, write_variables_av_w, write_variables_w)
 !$omp declare target (zero_turb_init, zeta_star, adda, allres, allresdt, alls, alpha, aoa, averaging)
+!$omp declare target (avg_level, nof_avg_vol, avg_nwall, u_c_avg, u_w_avg, avg_wall_cell, avg_wall_face)
 !$omp declare target (transition_model, transition_axis, transition_direction, transition_ramp_type, transition_location, &
 !$omp& transition_ramp_length)
 !$omp declare target (beta, betaas, binio, bleed, boundtype, cascade, cavitation, origin)

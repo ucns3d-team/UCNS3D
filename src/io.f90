@@ -11847,7 +11847,7 @@ contains
       logical, intent(in) :: reading, averaged
       type(checkpoint_file) :: cp
       integer :: nt, np, width, ncoeff, stage, nh, iter, round, first, count, q, i, j, k, stat
-      integer(kind=MPI_OFFSET_KIND) :: header_bytes
+      integer(kind=MPI_OFFSET_KIND) :: header_bytes, file_size
       real, allocatable :: buffer(:), header(:)
       character(len=:), allocatable :: filename
       logical :: steady_header
@@ -11873,9 +11873,23 @@ contains
       filename = 'RESTART.dat'
       header_bytes = 0_MPI_OFFSET_KIND
       if (averaged) then
-         width = width + 6 + np
+         ! averaged checkpoint: mean conserved variables, Favre stresses (u_c_rms), raw moments (u_c_avg).
+         ! Header: iteration, averaging time, number of raw moments per cell.
+         width = width + 6 + np + nof_avg_vol
          stage = ind1
          filename = 'RESTARTAV.dat'
+         nh = 2
+         allocate(header(nh), stat=stat)
+         if (stat /= 0) call checkpoint_fail('allocating checkpoint header')
+         header_bytes = 4_MPI_OFFSET_KIND + 8_MPI_OFFSET_KIND * nh
+         header(1) = tz1
+         header(2) = real(nof_avg_vol)
+         if (reading .and. n == 0) then
+            inquire(file=filename, size=file_size)
+            if (file_size /= header_bytes + int(imaxe,MPI_OFFSET_KIND) * int(width,MPI_OFFSET_KIND) * 8_MPI_OFFSET_KIND) &
+               write(*,'(A,I0,A)') 'RESTARTAV.dat does not hold the averaged statistics of this run (', &
+               nof_avg_vol, ' values per cell): it is from an older version. Remove it to restart the averaging.'
+         end if
       else
          if (reading) then
             steady_header = ires_unsteady == 0
@@ -11912,6 +11926,13 @@ contains
                t = header(1)
                if (nh == 2) taylor = header(2)
             end if
+         end if
+      else
+         iter = it
+         call checkpoint_header(cp, iter, header)
+         if (reading) then
+            if (nint(header(2)) /= nof_avg_vol) call checkpoint_fail('RESTARTAV.dat was written with another number of averaged values')
+            avg_time_restart = header(1)
          end if
       end if
       allocate(buffer(max(1,min(cp%local_count,cp%capacity)*width)), stat=stat)
@@ -11966,12 +11987,295 @@ contains
                   buffer(k:k+5+np) = u_c_rms(i,1:6+np)
                end if
                k = k+6+np
+               if (nof_avg_vol > 0) then
+                  if (reading) then
+                     u_c_avg(i,1:nof_avg_vol) = buffer(k:k+nof_avg_vol-1)
+                  else
+                     buffer(k:k+nof_avg_vol-1) = u_c_avg(i,1:nof_avg_vol)
+                  end if
+                  k = k+nof_avg_vol
+               end if
             end if
          end do
          if (.not. reading) call checkpoint_transfer(cp, first, count, buffer)
       end do
       call checkpoint_finish(cp)
+      if (averaged) call averaging_wall_checkpoint(n, reading)
    end subroutine checkpoint3d_state
+
+   subroutine averaging_wall_setup(n)
+      implicit none
+!> @brief
+!> List of the wall faces owned by this rank (same order as wall_l of the surface output) and storage for the
+!> time-averaged wall statistics. 3D only.
+      integer, intent(in) :: n
+      integer :: i, j, kmaxe, iw, pass
+      if ((averaging .ne. 1) .or. (dimensiona .ne. 3)) return
+      if (allocated(u_w_avg)) return
+      kmaxe = xmpielrank(n)
+      do pass = 1, 2
+         iw = 0
+         do i = 1, kmaxe
+            if (ielem_interior(i) .eq. 1) then
+               do j = 1, ielem_ifca(i)
+                  if (ielem_ibounds(i, j) .gt. 0) then
+                     if ((ibound_icode(ielem_ibounds(i, j)) .eq. 4) .or. (ibound_icode(ielem_ibounds(i, j)) .eq. 99)) then
+                        iw = iw + 1
+                        if (pass .eq. 2) then
+                           avg_wall_cell(iw) = i
+                           avg_wall_face(iw) = j
+                        end if
+                     end if
+                  end if
+               end do
+            end if
+         end do
+         if (pass .eq. 1) then
+            avg_nwall = iw
+            allocate (avg_wall_cell(avg_nwall), avg_wall_face(avg_nwall), u_w_avg(avg_nwall, nof_avg_wall))
+            u_w_avg = zero
+         end if
+      end do
+   end subroutine averaging_wall_setup
+
+   subroutine averaging_wall_checkpoint(n, reading)
+      implicit none
+!> @brief
+!> RESTARTAV_WALL.dat: time-averaged wall statistics. Header: number of wall faces, values per face (2 integers).
+!> One record per wall face: global cell number, face of that cell, nof_avg_wall values (reals). The records are in
+!> no particular order and are matched by cell and face when read, so the number of ranks may change.
+      integer, intent(in) :: n
+      logical, intent(in) :: reading
+      integer, parameter :: w = nof_avg_wall + 2, chunk = 65536
+      integer :: fh, ierr, iw, k, ntot, head(2), first, nrec, done, lo, hi, mid, gap, itmp, nfound, status(mpi_status_size)
+      integer(kind=mpi_offset_kind) :: off
+      integer(kind=8) :: key
+      integer(kind=8), allocatable :: keys(:)
+      integer, allocatable :: order(:)
+      real, allocatable :: buf(:)
+      logical :: here
+
+      if (.not. allocated(u_w_avg)) return
+      call mpi_allreduce(avg_nwall, ntot, 1, mpi_integer, mpi_sum, mpi_comm_world, ierr)
+      if (ntot .eq. 0) return
+
+      if (.not. reading) then
+         first = 0
+         call mpi_exscan(avg_nwall, first, 1, mpi_integer, mpi_sum, mpi_comm_world, ierr)
+         if (n .eq. 0) first = 0
+         allocate (buf(max(1, avg_nwall * w)))
+         k = 0
+         do iw = 1, avg_nwall
+            buf(k + 1) = real(xgo(avg_wall_cell(iw)))
+            buf(k + 2) = real(avg_wall_face(iw))
+            buf(k + 3:k + w) = u_w_avg(iw, 1:nof_avg_wall)
+            k = k + w
+         end do
+         call mpi_file_open(mpi_comm_world, 'RESTARTAV_WALL.dat', mpi_mode_wronly + mpi_mode_create, mpi_info_null, fh, ierr)
+         call checkpoint_checked(ierr, 'opening RESTARTAV_WALL.dat')
+         off = 8_mpi_offset_kind + int(ntot, mpi_offset_kind) * int(w * 8, mpi_offset_kind)
+         call mpi_file_set_size(fh, off, ierr)
+         call checkpoint_checked(ierr, 'sizing RESTARTAV_WALL.dat')
+         if (n .eq. 0) then
+            head = [ntot, nof_avg_wall]
+            call mpi_file_write_at(fh, 0_mpi_offset_kind, head, 2, mpi_integer, status, ierr)
+            call checkpoint_checked(ierr, 'writing RESTARTAV_WALL.dat header')
+         end if
+         if (avg_nwall .gt. 0) then
+            off = 8_mpi_offset_kind + int(first, mpi_offset_kind) * int(w * 8, mpi_offset_kind)
+            call mpi_file_write_at(fh, off, buf, avg_nwall * w, mpi_double_precision, status, ierr)
+            call checkpoint_checked(ierr, 'writing RESTARTAV_WALL.dat')
+         end if
+         call mpi_file_close(fh, ierr)
+         deallocate (buf)
+         return
+      end if
+
+      ! ---- reading: rank 0 reads the file in pieces and broadcasts them; every rank keeps its own faces ----
+      head = 0
+      if (n .eq. 0) then
+         inquire (file='RESTARTAV_WALL.dat', exist=here)
+         if (.not. here) call checkpoint_fail('RESTARTAV_WALL.dat (time-averaged wall statistics) is missing')
+         call mpi_file_open(mpi_comm_self, 'RESTARTAV_WALL.dat', mpi_mode_rdonly, mpi_info_null, fh, ierr)
+         call checkpoint_checked(ierr, 'opening RESTARTAV_WALL.dat')
+         call mpi_file_read_at(fh, 0_mpi_offset_kind, head, 2, mpi_integer, status, ierr)
+         call checkpoint_checked(ierr, 'reading RESTARTAV_WALL.dat header')
+      end if
+      call mpi_bcast(head, 2, mpi_integer, 0, mpi_comm_world, ierr)
+      if ((head(1) .ne. ntot) .or. (head(2) .ne. nof_avg_wall)) &
+         call checkpoint_fail('RESTARTAV_WALL.dat does not match the wall faces of this mesh')
+
+      ! local faces sorted by key = 8 * global cell + face (shell sort of the permutation)
+      allocate (keys(max(1, avg_nwall)), order(max(1, avg_nwall)), buf(chunk * w))
+      do iw = 1, avg_nwall
+         keys(iw) = 8_8 * int(xgo(avg_wall_cell(iw)), 8) + int(avg_wall_face(iw), 8)
+         order(iw) = iw
+      end do
+      gap = avg_nwall / 2
+      do while (gap .gt. 0)
+         do iw = gap + 1, avg_nwall
+            itmp = order(iw)
+            k = iw
+            do while (k .gt. gap)
+               if (keys(order(k - gap)) .le. keys(itmp)) exit
+               order(k) = order(k - gap)
+               k = k - gap
+            end do
+            order(k) = itmp
+         end do
+         gap = gap / 2
+      end do
+
+      nfound = 0
+      done = 0
+      do while (done .lt. ntot)
+         nrec = min(chunk, ntot - done)
+         if (n .eq. 0) then
+            off = 8_mpi_offset_kind + int(done, mpi_offset_kind) * int(w * 8, mpi_offset_kind)
+            call mpi_file_read_at(fh, off, buf, nrec * w, mpi_double_precision, status, ierr)
+            call checkpoint_checked(ierr, 'reading RESTARTAV_WALL.dat')
+         end if
+         call mpi_bcast(buf, nrec * w, mpi_double_precision, 0, mpi_comm_world, ierr)
+         do k = 0, nrec - 1
+            key = 8_8 * nint(buf(k * w + 1), 8) + nint(buf(k * w + 2), 8)
+            lo = 1; hi = avg_nwall
+            do while (lo .le. hi)
+               mid = (lo + hi) / 2
+               if (keys(order(mid)) .lt. key) then
+                  lo = mid + 1
+               else if (keys(order(mid)) .gt. key) then
+                  hi = mid - 1
+               else
+                  u_w_avg(order(mid), 1:nof_avg_wall) = buf(k * w + 3:k * w + w)
+                  nfound = nfound + 1
+                  exit
+               end if
+            end do
+         end do
+         done = done + nrec
+      end do
+      if (n .eq. 0) call mpi_file_close(fh, ierr)
+      if (nfound .ne. avg_nwall) call checkpoint_fail('RESTARTAV_WALL.dat does not hold all wall faces of this rank')
+      deallocate (keys, order, buf)
+   end subroutine averaging_wall_checkpoint
+
+   subroutine averaging_output_names
+      implicit none
+!> @brief
+!> Names of the 3D averaged volume and surface output fields that follow the mean primitive variables:
+!> Favre stresses, raw moments 2..nof_avg_vol of averaging_cell_3d (moment 1 is p_mean), and the wall statistics.
+      character(len=25) :: nm(avg_vol_l5)
+      character(len=6) :: num
+      integer :: nb, k
+      nm(1:11) = [character(len=25) :: 'p_mean', 'T_mean', 'u_reynolds', 'v_reynolds', 'w_reynolds', &
+         'rho_uu', 'rho_vv', 'rho_ww', 'rho_uv', 'rho_uw', 'rho_vw']
+      nm(12:21) = [character(len=25) :: 'rho_uuu', 'rho_uuv', 'rho_uuw', 'rho_uvv', 'rho_uvw', 'rho_uww', &
+         'rho_vvv', 'rho_vvw', 'rho_vww', 'rho_www']
+      nm(22:35) = [character(len=25) :: 'p_u', 'p_v', 'p_w', 'p_divu', 'tau_xx', 'tau_yy', 'tau_zz', 'tau_xy', &
+         'tau_xz', 'tau_yz', 'tau_u_x', 'tau_u_y', 'tau_u_z', 'tau_gradu']
+      nm(36:45) = [character(len=25) :: 'q_x', 'q_y', 'q_z', 'rho_TT', 'p_p', 'rho_rho', 'rho_T', 'rho_uT', &
+         'rho_vT', 'rho_wT']
+      nm(46:61) = [character(len=25) :: 'rho_uuT', 'rho_vvT', 'rho_wwT', 'rho_uvT', 'rho_uwT', 'rho_vwT', 'p_T', &
+         'p_dTdx', 'p_dTdy', 'p_dTdz', 'tau_gradT_x', 'tau_gradT_y', 'tau_gradT_z', 'q_gradu_x', 'q_gradu_y', &
+         'q_gradu_z']
+      nm(62:73) = [character(len=25) :: 'p_strain_xx', 'p_strain_yy', 'p_strain_zz', 'p_strain_xy', 'p_strain_xz', &
+         'p_strain_yz', 'eps_xx', 'eps_yy', 'eps_zz', 'eps_xy', 'eps_xz', 'eps_yz']
+      nm(74:91) = [character(len=25) :: 'tau_xx_u', 'tau_xx_v', 'tau_xx_w', 'tau_yy_u', 'tau_yy_v', 'tau_yy_w', &
+         'tau_zz_u', 'tau_zz_v', 'tau_zz_w', 'tau_xy_u', 'tau_xy_v', 'tau_xy_w', 'tau_xz_u', 'tau_xz_v', 'tau_xz_w', &
+         'tau_yz_u', 'tau_yz_v', 'tau_yz_w']
+      nm(92:106) = [character(len=25) :: 'tau_xx_T', 'tau_yy_T', 'tau_zz_T', 'tau_xy_T', 'tau_xz_T', 'tau_yz_T', &
+         'q_x_u', 'q_x_v', 'q_x_w', 'q_y_u', 'q_y_v', 'q_y_w', 'q_z_u', 'q_z_v', 'q_z_w']
+      nm(107:121) = [character(len=25) :: 'u_p_divu', 'v_p_divu', 'w_p_divu', 'u_tau_gradu', 'v_tau_gradu', &
+         'w_tau_gradu', 'rho_uTT', 'rho_vTT', 'rho_wTT', 'q_x_T', 'q_y_T', 'q_z_T', 'q_gradT', 'T_p_divu', &
+         'T_tau_gradu']
+
+      ! volume: mean primitive variables (nb of them), 6 Favre stresses, raw moments 2..nof_avg_vol
+      nb = nof_variables
+      if (realgas .eq. 1) then
+         nb = nof_variables + 1
+      else
+         do k = 6, nof_variables
+            write (num, '(i0)') k
+            variable_names_av(k) = 'var'//trim(num)//'_mean'
+         end do
+      end if
+      variable_names_av(nb + 1:nb + 6) = [character(len=25) :: 'u_rms', 'v_rms', 'w_rms', 'uv', 'uw', 'wv']
+      do k = 2, nof_avg_vol
+         variable_names_av(nb + 5 + k) = nm(k)
+      end do
+      write_variables_av = nb + 5 + nof_avg_vol
+
+      ! surface: mean primitive variables of the wall cell, then the wall statistics
+      nb = nof_variables
+      if (realgas .eq. 1) then
+         nb = dimensiona + 4
+      else
+         do k = 6, nof_variables
+            write (num, '(i0)') k
+            variable_names_av_w(k) = 'var'//trim(num)//'_mean'
+         end do
+      end if
+      variable_names_av_w(nb + 1:nb + 9) = [character(len=25) :: 'ssx_mean', 'ssy_mean', 'ssz_mean', 'q_heat_mean', &
+         'p_rms', 'ssx_rms', 'ssy_rms', 'ssz_rms', 'q_heat_rms']
+      write_variables_av_w = nb + 9
+   end subroutine averaging_output_names
+
+   subroutine averaging_volume_row(n, i, row)
+      implicit none
+!> @brief
+!> One cell of the 3D averaged volume output: mean primitive variables (velocities are Favre averages, the pressure
+!> is the time average of the pressure, not the pressure of the averaged state), Favre stresses, raw moments.
+      integer, intent(in) :: n, i
+      real, intent(out) :: row(:)
+      real :: leftv(nof_variables), mp_pinfl, gammal
+      integer :: nb
+      leftv(1:nof_variables) = u_c_val(i, ind1, 1:nof_variables)
+      nb = nof_variables
+      if (realgas .eq. 1) then
+         call cons2div(n, leftv, mp_pinfl, gammal) !r,u,v,w,ttr,tv,y_n2,y_o2,y_no,y_n,y_o
+         nb = nof_variables + 1
+         row(1:nof_variables) = leftv(1:nof_variables)
+         row(nb) = u_c_avg(i, 1)
+      else
+         call cons2prim(n, leftv, mp_pinfl, gammal)
+         row(1:nof_variables) = leftv(1:nof_variables)
+         row(dimensiona + 2) = u_c_avg(i, 1)
+      end if
+      row(nb + 1:nb + 6) = u_c_rms(i, 1:6)
+      row(nb + 7:nb + 5 + nof_avg_vol) = u_c_avg(i, 2:nof_avg_vol)
+   end subroutine averaging_volume_row
+
+   subroutine averaging_surface_row(n, iw, row)
+      implicit none
+!> @brief
+!> One wall face of the 3D averaged surface output: mean primitive variables of the wall cell, time-averaged wall
+!> shear stresses and heat flux, and the rms of the wall pressure, shear stresses and heat flux.
+      integer, intent(in) :: n, iw
+      real, intent(out) :: row(:)
+      real :: leftv(nof_variables), mp_pinfl, gammal
+      integer :: nb, i
+      if (iw .gt. avg_nwall) call checkpoint_fail('wall face lists of the output and of the averaging differ')
+      i = avg_wall_cell(iw)
+      if ((i .ne. wall_l(iw, 1)) .or. (avg_wall_face(iw) .ne. wall_l(iw, 2))) &
+         call checkpoint_fail('wall face lists of the output and of the averaging differ')
+      leftv(1:nof_variables) = u_c_val(i, ind1, 1:nof_variables)
+      if (realgas .eq. 1) then
+         call cons2div(n, leftv, mp_pinfl, gammal)
+         nb = dimensiona + 4
+         row(1:dimensiona + 3) = leftv(1:dimensiona + 3)
+         row(nb) = u_c_avg(i, 1)
+      else
+         call cons2prim(n, leftv, mp_pinfl, gammal)
+         nb = nof_variables
+         row(1:nof_variables) = leftv(1:nof_variables)
+         row(dimensiona + 2) = u_c_avg(i, 1)
+      end if
+      row(nb + 1:nb + 3) = u_w_avg(iw, 3:5)
+      row(nb + 4) = u_w_avg(iw, 9)
+      row(nb + 5) = sqrt(max(u_w_avg(iw, 2) - u_w_avg(iw, 1)**2, zero))
+      row(nb + 6:nb + 8) = sqrt(max(u_w_avg(iw, 6:8) - u_w_avg(iw, 3:5)**2, zero))
+      row(nb + 9) = sqrt(max(u_w_avg(iw, 10) - u_w_avg(iw, 9)**2, zero))
+   end subroutine averaging_surface_row
 
    subroutine checkpoint(n)
       implicit none
@@ -12825,6 +13129,9 @@ contains
                variable_names_av_w(10) = 'ssz_mean'
             end if
 
+            ! raw-moment statistics and wall statistics: extends both lists
+            call averaging_output_names
+
          end if
       end if
 
@@ -13405,27 +13712,7 @@ contains
 
       if (dimensiona .eq. 3) then
          do i = 1, kmaxe
-            leftv(1:nof_variables) = u_c_val(i, ind1, 1:nof_variables)
-            call cons2prim(n, leftv, mp_pinfl, gammal)
-
-            if (realgas .eq. 1) then
-               ptemp = leftv(dimensiona + 2)
-               vectco(1:nof_variables) = u_c_val(i, ind1, 1:nof_variables) !r,u,v,w,ttr,tv,y_n2,y_o2,y_no,y_n,y_o
-               call cons2div(n, vectco, mp_pinfl, gammal)
-               leftv(1:nof_variables) = vectco(1:nof_variables)
-            end if
-
-            rarray_part1(i, 1:nof_variables) = leftv(1:nof_variables)
-            if (realgas .eq. 1) then
-               rarray_part1(i, nof_variables + 1) = ptemp
-               do j = 1, 6
-                  rarray_part1(i, nof_variables + 1 + j) = u_c_val(i, 1, nof_variables + 1 + j)
-               end do
-            else
-               do j = nof_variables + 1, write_variables_av
-                  rarray_part1(i, j) = u_c_rms(i, j - nof_variables)
-               end do
-            end if
+            call averaging_volume_row(n, i, rarray_part1(i, 1:write_variables_av))
          end do
 
          temp_node = 8; temp_dims = 3
@@ -13858,77 +14145,7 @@ contains
       real :: leftv(nof_variables), vectco(nof_variables)
       real :: mp_pinfl, gammal, ptemp, shear_temp
          do i = 1, iloopx
-            facex = wall_l(i, 2)
-            iconsidered = wall_l(i, 1)
-            leftv(1:nof_variables) = u_c_val(iconsidered, ind1, 1:nof_variables)
-            if (dimensiona .eq. 3) then
-               call cons2prim(n, leftv, mp_pinfl, gammal)
-
-            else
-               call cons2prim(n, leftv, mp_pinfl, gammal)
-            end if
-
-            if (realgas .eq. 1) then
-               ptemp = leftv(dimensiona + 2)
-               vectco(1:nof_variables) = u_c_val(iconsidered, ind1, 1:nof_variables) !r,u,v,w,ttr,tv,y_n2,y_o2,y_no,y_n,y_o
-               call cons2div(n, vectco, mp_pinfl, gammal)
-               leftv(1:nof_variables) = vectco(1:nof_variables)
-            end if
-
-            if (realgas .eq. 1) then
-               sol_vtu_w(i, 1:dimensiona + 3) = leftv(1:dimensiona + 3)
-               sol_vtu_w(i, dimensiona + 4) = ptemp
-            else
-               sol_vtu_w(i, 1:nof_variables) = leftv(1:nof_variables)
-            end if
-
-!                                         sol_vtu_w(i,1:nof_variables)=leftv(1:nof_variables)
-
-            kkd_i = nof_variables
-
-            if (realgas .eq. 1) then
-               kkd_i = dimensiona + 4
-            end if
-
-            if (itestcase .eq. 4) then
-
-               if (dimensiona .eq. 3) then
-                  do kkd = 1, 3
-
-                     select case (kkd)
-                     case (1)
-
-                        call shear_x_av(iconsidered, facex, shear_temp)
-                     case (2)
-                        call shear_y_av(iconsidered, facex, shear_temp)
-                     case (3)
-                        call shear_z_av(iconsidered, facex, shear_temp)
-                     end select
-
-                     sol_vtu_w(i, kkd_i + kkd) = shear_temp
-
-                  end do
-               end if
-
-               if (dimensiona .eq. 2) then
-                  do kkd = 1, 2
-
-                     select case (kkd)
-                     case (1)
-
-                        call shear_x2d_av(iconsidered, facex, shear_temp)
-                     case (2)
-                        call shear_y2d_av(iconsidered, facex, shear_temp)
-
-                     end select
-
-                     sol_vtu_w(i, kkd_i + kkd) = shear_temp
-
-                  end do
-               end if
-
-            end if
-
+            call averaging_surface_row(n, i, sol_vtu_w(i, 1:write_variables_av_w))
          end do
 
       call vtk_surface_write('SURF_AV_', 'PAR_SURF_AV_', it, t, variable_names_av_w(1:write_variables_av_w), &
@@ -13945,30 +14162,7 @@ contains
       kmaxe = xmpielrank(n)
       if (dimensiona .eq. 3) then
          do i = 1, kmaxe
-            leftv(1:nof_variables) = u_c_val(i, ind1, 1:nof_variables)
-            call cons2prim(n, leftv, mp_pinfl, gammal)
-
-            if (realgas .eq. 1) then
-               ptemp = leftv(dimensiona + 2)
-               vectco(1:nof_variables) = u_c_val(i, ind1, 1:nof_variables) !r,u,v,w,ttr,tv,y_n2,y_o2,y_no,y_n,y_o
-               call cons2div(n, vectco, mp_pinfl, gammal)
-               leftv(1:nof_variables) = vectco(1:nof_variables)
-            end if
-
-            sol_vtu(i, 1:nof_variables) = leftv(1:nof_variables)
-            if (realgas .eq. 1) then
-               sol_vtu(i, nof_variables + 1) = ptemp
-
-               do j = 1, 6
-                  sol_vtu(i, nof_variables + 1 + j) = u_c_val(i, 1, nof_variables + 1 + j)
-               end do
-
-            else
-
-               do j = nof_variables + 1, write_variables_av
-                  sol_vtu(i, j) = u_c_rms(i, j - nof_variables)
-               end do
-            end if
+            call averaging_volume_row(n, i, sol_vtu(i, 1:write_variables_av))
          end do
 
 
@@ -14419,78 +14613,7 @@ contains
       !loop the correct number of elements that are bounded
       if (iloopx .gt. 0) then
          do i = 1, iloopx
-            facex = wall_l(i, 2)
-            iconsidered = wall_l(i, 1)
-            leftv(1:nof_variables) = u_c_val(iconsidered, ind1, 1:nof_variables)
-
-            if (dimensiona .eq. 3) then
-               call cons2prim(n, leftv, mp_pinfl, gammal)
-               temp_node = 3; temp_dims = 3
-
-            else
-               call cons2prim(n, leftv, mp_pinfl, gammal)
-               temp_node = 2; temp_dims = 3
-            end if
-
-            if (realgas .eq. 1) then
-               ptemp = leftv(dimensiona + 2)
-               vectco(1:nof_variables) = u_c_val(iconsidered, ind1, 1:nof_variables) !r,u,v,w,ttr,tv,y_n2,y_o2,y_no,y_n,y_o
-               call cons2div(n, vectco, mp_pinfl, gammal)
-               leftv(1:nof_variables) = vectco(1:nof_variables)
-            end if
-
-            if (realgas .eq. 1) then
-               wrarray_part1(i, 1:dimensiona + 3) = leftv(1:dimensiona + 3)
-               wrarray_part1(i, dimensiona + 4) = ptemp
-            else
-               wrarray_part1(i, 1:nof_variables) = leftv(1:nof_variables)
-            end if
-
-            kkd_i = nof_variables
-
-            if (realgas .eq. 1) then
-               kkd_i = dimensiona + 4
-            end if
-
-            if (itestcase .eq. 4) then
-
-               if (dimensiona .eq. 3) then
-                  do kkd = 1, 3
-
-                     select case (kkd)
-                     case (1)
-
-                        call shear_x_av(iconsidered, facex, shear_temp)
-                     case (2)
-                        call shear_y_av(iconsidered, facex, shear_temp)
-                     case (3)
-                        call shear_z_av(iconsidered, facex, shear_temp)
-                     end select
-
-                     wrarray_part1(i, kkd_i + kkd) = shear_temp
-
-                  end do
-               end if
-
-               if (dimensiona .eq. 2) then
-                  do kkd = 1, 2
-
-                     select case (kkd)
-                     case (1)
-
-                        call shear_x2d_av(iconsidered, facex, shear_temp)
-                     case (2)
-                        call shear_y2d_av(iconsidered, facex, shear_temp)
-
-                     end select
-
-                     wrarray_part1(i, kkd_i + kkd) = shear_temp
-
-                  end do
-               end if
-
-            end if
-
+            call averaging_surface_row(n, i, wrarray_part1(i, 1:write_variables_av_w))
          end do
 
       end if
@@ -19489,8 +19612,16 @@ contains
       if (allocated(u_c_rms)) then
 !$omp target update from(u_c_rms)
       end if
+      if (allocated(u_c_avg)) then
+!$omp target update from(u_c_avg)
+      end if
+      if (allocated(u_w_avg)) then
+!$omp target update from(u_w_avg)
+      end if
 
 #endif
+      ! 3D: Favre stresses from the raw moments, for every averaged output and checkpoint
+      call averaging_derive_3d
    end subroutine gpu_to_host_vol_av
 
    subroutine gpu_to_host_surf
@@ -19526,6 +19657,15 @@ contains
 #ifdef xpu
       if (allocated(rec_gradsav)) then
 !$omp target update from(rec_gradsav)
+      end if
+      if (allocated(u_w_avg)) then
+!$omp target update from(u_w_avg)
+      end if
+      if (allocated(u_c_avg)) then
+!$omp target update from(u_c_avg)
+      end if
+      if (allocated(u_c_val)) then
+!$omp target update from(u_c_val)
       end if
 
 #endif

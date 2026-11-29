@@ -914,6 +914,25 @@ contains
             ! same count as the conservative flow variables (five for 3D gas).
             allocate (u_c_rms(kmaxe, max(nof_variables, 6 + passivescalar))); u_c_rms = zero
          end if
+         if ((dimensiona .eq. 3) .and. (.not. allocated(u_c_avg))) then
+            ! raw-moment statistics: all of them (level 5) for viscous runs. The budget terms need velocity and
+            ! temperature gradients, so inviscid runs store the first 11 only (level 1).
+            if (itestcase < 4) avg_level = 1
+            select case (avg_level)
+            case (5)
+               nof_avg_vol = avg_vol_l5
+            case (4)
+               nof_avg_vol = avg_vol_l4
+            case (3)
+               nof_avg_vol = avg_vol_l3
+            case (2)
+               nof_avg_vol = avg_vol_l2
+            case default
+               avg_level = 1
+               nof_avg_vol = avg_vol_l1
+            end select
+            allocate (u_c_avg(kmaxe, nof_avg_vol)); u_c_avg = zero
+         end if
       end if
 
       ! -----------------------------
@@ -996,6 +1015,8 @@ contains
       !$omp target update to(adda_type, allres, allresdt, alls, alpha, alpha_0, alpha_inf1)
       !$omp target enter data map(alloc: alpha_inf2, alpha_star0, alpha_starinf, angle_per, aoa, average_restart, averaging)
       !$omp target update to(alpha_inf2, alpha_star0, alpha_starinf, angle_per, aoa, average_restart, averaging)
+      !$omp target enter data map(alloc: avg_level, nof_avg_vol, avg_nwall)
+      !$omp target update to(avg_level, nof_avg_vol, avg_nwall)
       !$omp target enter data map(alloc: beta, beta_i1, beta_i2, beta_starinf, beta_t, betaas, binio, bleed, bleed_number)
       !$omp target update to(beta, beta_i1, beta_i2, beta_starinf, beta_t, betaas, binio, bleed, bleed_number)
       !$omp target enter data map(alloc: bleed_type, boundtype, br2_damping, br2_yn, bubble_centre, bubble_radius, c_des_sa)
@@ -2003,6 +2024,14 @@ contains
       if (allocated(u_c_rms)) then
          !$omp target enter data map(alloc: u_c_rms)
          !$omp target update to(u_c_rms)
+      end if
+      if (allocated(u_c_avg)) then
+         !$omp target enter data map(alloc: u_c_avg)
+         !$omp target update to(u_c_avg)
+      end if
+      if (allocated(u_w_avg)) then
+         !$omp target enter data map(alloc: u_w_avg, avg_wall_cell, avg_wall_face)
+         !$omp target update to(u_w_avg, avg_wall_cell, avg_wall_face)
       end if
       if (allocated(u_c_val)) then
          !$omp target enter data map(alloc: u_c_val)
