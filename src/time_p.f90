@@ -5027,11 +5027,27 @@ contains
       logical :: bad_impdu, accepted_update
       real :: verysmall, update_alpha
       real :: firsti, resmaxi, rsumfacei, suml2ri, dummy3i, inner_tol
+      ! statistics = 1: per physical step, summed over the inner iterations (rank with the longest step reported)
+      integer :: dts_inner, timing_rank
+      real :: dts_t0, dts_tb, dts_tc, dts_td
+      real, dimension(10) :: dts_acc
+      real, dimension(15) :: dts_out
+      real, dimension(2) :: stage_rank_local, stage_rank_max
       verysmall = tolsmall
 
       inner_tol = reslimit
 
       kmaxe = xmpielrank(n)
+
+      if (statistics .eq. 1) then
+         !$omp barrier
+         !$omp master
+         dts_t0 = mpi_wtime()
+         dts_acc = 0.0
+         dts_inner = 0
+         prace_imph = 0.0
+         !$omp end master
+      end if
 
       if (it .eq. restart) then
 #ifdef xpu
@@ -5088,6 +5104,17 @@ contains
                call relaxation_lm(n)
 
             end if
+         end if
+
+         if (statistics .eq. 1) then
+            ! phases of call_flux_subroutines_3d (t_dgint .. t_flux), then the implicit solve since its end (pr_t7)
+            !$omp barrier
+            !$omp master
+            dts_tb = mpi_wtime()
+            dts_inner = dts_inner + 1
+            dts_acc(1:6) = dts_acc(1:6) + [prace_t1, prace_t2, prace_t3, prace_t4, prace_t5, prace_t6]
+            dts_acc(7) = dts_acc(7) + (dts_tb - pr_t7)
+            !$omp end master
          end if
 
          kill_nan = 0
@@ -5188,6 +5215,14 @@ contains
 
 !$omp end master
 !$omp barrier
+
+         if (statistics .eq. 1) then
+            ! residual norm and nan check, including their two mpi_allreduce calls
+            !$omp master
+            dts_tc = mpi_wtime()
+            dts_acc(9) = dts_acc(9) + (dts_tc - dts_tb)
+            !$omp end master
+         end if
 
          if ((allresdt .le. inner_tol) .or. (jj .eq. upperlimit)) then
 #ifdef xpu
@@ -5367,6 +5402,14 @@ contains
 
          end if
 
+         if (statistics .eq. 1) then
+            !$omp barrier
+            !$omp master
+            dts_td = mpi_wtime()
+            dts_acc(10) = dts_acc(10) + (dts_td - dts_tc)
+            !$omp end master
+         end if
+
       end do
 
 #ifdef xpu
@@ -5394,6 +5437,36 @@ contains
 #else
 !$omp end do
 #endif
+
+      if (statistics .eq. 1) then
+         !$omp barrier
+         !$omp master
+         dts_td = mpi_wtime()
+         ! the converged inner iteration leaves through 'exit': its update and the time-level shift end here
+         dts_acc(10) = dts_acc(10) + (dts_td - dts_tc)
+         dts_acc(8) = prace_imph
+         dts_acc(7) = dts_acc(7) - prace_imph
+         dts_out(1) = dts_td - dts_t0
+         dts_out(2) = dts_acc(2) + dts_acc(4) + dts_acc(8) + dts_acc(9)
+         dts_out(3) = dts_acc(1) + dts_acc(3) + dts_acc(5) + dts_acc(6) + dts_acc(7) + dts_acc(10)
+         dts_out(4:13) = dts_acc(1:10)
+         dts_out(14) = dts_out(1) - sum(dts_acc(1:10))
+         dts_out(15) = real(dts_inner)
+
+         ! as for runge_kutta4: all columns come from the rank with the longest physical step
+         stage_rank_local = [dts_out(1), real(n)]
+         call mpi_allreduce(stage_rank_local, stage_rank_max, 1, mpi_2double_precision, mpi_maxloc, mpi_comm_world, ierror)
+         timing_rank = nint(stage_rank_max(2))
+         call mpi_bcast(dts_out, 15, mpi_double_precision, timing_rank, mpi_comm_world, ierror)
+
+         if (n .eq. 0) then
+            open (133, file=statfile, form='formatted', status='old', action='write', position='append')
+            write (133, '(i8,14e11.4,i8)') it, dts_out(1:14), nint(dts_out(15))
+            close (133)
+         end if
+         !$omp end master
+         !$omp barrier
+      end if
 
       if (averaging .eq. 1) then
 
@@ -6304,79 +6377,61 @@ contains
       implicit none
       integer, intent(in) :: n
       integer :: i, kmaxe, nvar
+      real :: wold, wnew
 
       kmaxe = xmpielrank(n)
 
       if (dimensiona .eq. 3) then
 
-         if (tz1 .gt. zero) then
+         ! running time average over the averaging time tz1 + dt: (tz1 * average + dt * value now) / (tz1 + dt).
+         ! tz1 is advanced by the time loop after this call, so the first step is sampled too.
+         wold = tz1 / (tz1 + dt)
+         wnew = dt / (tz1 + dt)
 #ifdef xpu
 !$omp target teams distribute parallel do &
 !$omp& private(nvar) &
-!$omp& firstprivate(dt, ind1, passivescalar, turbulence, turbulenceequations, tz1, kmaxe) &
-!$omp& map(alloc: u_c_rms, u_c_val, u_ct_val) &
+!$omp& firstprivate(ind1, passivescalar, turbulence, turbulenceequations, wold, wnew, kmaxe) &
+!$omp& map(alloc: u_c_rms, u_c_val, u_ct_val, u_c_avg, rec_grads) &
+!$omp& map(alloc: gamma_in, mp_janaf, mp_m, mp_pinf, mp_thigh_in, mp_tlow_in, mp_tmid_in, rg_hzero, rg_molm, rg_thetag) &
 !$omp& private(i)
 #else
 !$omp do &
 !$omp& private(i, nvar)
 #endif
-            do i = 1, kmaxe
-               u_c_val(i, ind1, :) = (((tz1 - dt) / (tz1)) * u_c_val(i, ind1, :)) + ((dt * u_c_val(i, 1, :)) / tz1)
-               if ((turbulence .eq. 1) .or. (passivescalar .gt. 0)) then
-                  do nvar = 1, turbulenceequations + passivescalar
-
-                     u_ct_val(i, ind1, nvar) = (((tz1 - dt) / (tz1)) * u_ct_val(i, ind1, nvar)) + ((dt * u_ct_val(i, 1, &
-                        & nvar)) / (tz1 * u_c_val(i, ind1, 1)))
-
-                  end do
-               end if
-               !u,v,w,uv,uw,wv,ps
-               u_c_rms(i, 1) = sqrt(abs(((u_c_rms(i, 1)**2) * ((tz1 - dt) / (tz1))) + (((u_c_val(i, 1, 2) / u_c_val(i, 1, &
-                  & 1) - u_c_val(i, ind1, 2) / u_c_val(i, ind1, 1))**2) * dt / tz1)))
-               u_c_rms(i, 2) = sqrt(abs(((u_c_rms(i, 2)**2) * ((tz1 - dt) / (tz1))) + (((u_c_val(i, 1, 3) / u_c_val(i, 1, &
-                  & 1) - u_c_val(i, ind1, 3) / u_c_val(i, ind1, 1))**2) * dt / tz1)))
-               u_c_rms(i, 3) = sqrt(abs(((u_c_rms(i, 3)**2) * ((tz1 - dt) / (tz1))) + (((u_c_val(i, 1, 4) / u_c_val(i, 1, &
-                  & 1) - u_c_val(i, ind1, 4) / u_c_val(i, ind1, 1))**2) * dt / tz1)))
-
-               u_c_rms(i, 4) = (((u_c_rms(i, 4)) * ((tz1 - dt) / (tz1))) + &
-                  & (((((u_c_val(i, 1, 2) / u_c_val(i, 1, 1)) - (u_c_val(i, ind1, 2) / u_c_val(i, ind1, 1))) * ((u_c_val(i, 1, &
-                  & 3) / u_c_val(i, 1, 1)) - (u_c_val(i, ind1, 3) / u_c_val(i, ind1, 1))))) * dt / tz1))
-               u_c_rms(i, 5) = (((u_c_rms(i, 5)) * ((tz1 - dt) / (tz1))) + &
-                  & (((((u_c_val(i, 1, 2) / u_c_val(i, 1, 1)) - (u_c_val(i, ind1, 2) / u_c_val(i, ind1, 1))) * ((u_c_val(i, 1, &
-                  & 4) / u_c_val(i, 1, 1)) - (u_c_val(i, ind1, 4) / u_c_val(i, ind1, 1))))) * dt / tz1))
-               u_c_rms(i, 6) = (((u_c_rms(i, 6)) * ((tz1 - dt) / (tz1))) + &
-                  & (((((u_c_val(i, 1, 3) / u_c_val(i, 1, 1)) - (u_c_val(i, ind1, 3) / u_c_val(i, ind1, 1))) * ((u_c_val(i, 1, &
-                  & 4) / u_c_val(i, 1, 1)) - (u_c_val(i, ind1, 4) / u_c_val(i, ind1, 1))))) * dt / tz1))
-               if ((passivescalar .gt. 0)) then
-                  u_c_rms(i, 7) = sqrt(abs(((u_c_rms(i, 7)**2) * ((tz1 - dt) / (tz1))) + (((u_ct_val(i, 1, &
-                     & turbulenceequations + 1) &
-                     & - u_ct_val(i, ind1, turbulenceequations + 1))**2) * dt / tz1)))
-               end if
-
-            end do
+         do i = 1, kmaxe
+            u_c_val(i, ind1, :) = wold * u_c_val(i, ind1, :) + wnew * u_c_val(i, 1, :)
+            if ((turbulence .eq. 1) .or. (passivescalar .gt. 0)) then
+               do nvar = 1, turbulenceequations + passivescalar
+                  u_ct_val(i, ind1, nvar) = wold * u_ct_val(i, ind1, nvar) + wnew * u_ct_val(i, 1, nvar) / u_c_val(i, ind1, 1)
+               end do
+            end if
+            ! raw moments; the Favre stresses in u_c_rms(:, 1:6) are derived from them at output time
+            call averaging_cell_3d(i, wold, wnew)
+            if ((passivescalar .gt. 0)) then
+               u_c_rms(i, 7) = sqrt(abs(wold * u_c_rms(i, 7)**2 + wnew * (u_ct_val(i, 1, turbulenceequations + 1) &
+                  & - u_ct_val(i, ind1, turbulenceequations + 1))**2))
+            end if
+         end do
 #ifdef xpu
 !$omp end target teams distribute parallel do
 #else
 !$omp end do
 #endif
-         else
+         ! wall faces: pressure, wall shear stress and wall heat flux, and their squares
+         if (avg_nwall .gt. 0) then
 #ifdef xpu
 !$omp target teams distribute parallel do &
-!$omp& firstprivate(ind1, passivescalar, turbulence, zero, kmaxe) &
-!$omp& map(alloc: u_c_rms, u_c_val, u_ct_val) &
+!$omp& firstprivate(wold, wnew, avg_nwall) &
+!$omp& map(alloc: u_w_avg, avg_wall_cell, avg_wall_face, u_c_val, rec_grads, rec_uleft, rec_uleftv) &
+!$omp& map(alloc: gamma_in, ielem_faceanglex, ielem_faceangley, ielem_nodes_faces, ielem_surf, ielem_types_faces) &
+!$omp& map(alloc: inoder4_cord, mp_janaf, mp_m, mp_pinf, mp_thigh_in, mp_tlow_in, mp_tmid_in, rg_hzero, rg_molm, rg_thetag) &
 !$omp& private(i)
 #else
 !$omp do &
 !$omp& private(i)
 #endif
-            do i = 1, kmaxe
-               u_c_val(i, ind1, :) = zero; u_c_rms(i, :) = zero
-               if ((turbulence .eq. 1) .or. (passivescalar .gt. 0)) then
-
-                  u_ct_val(i, ind1, :) = zero
-
-               end if
-
+            do i = 1, avg_nwall
+               call averaging_wall_3d(i, wold, wnew)
             end do
 #ifdef xpu
 !$omp end target teams distribute parallel do
@@ -6456,7 +6511,9 @@ contains
          end if
       end if
 
-      if (outsurf .eq. 1) then
+      ! gradients of the averaged flow: only the 2D and the tecplot < 5 surface writers still use them; the 3D VTK
+      ! writers (5, 6) output the time-averaged instantaneous wall stresses of u_w_avg instead
+      if ((outsurf .eq. 1) .and. ((dimensiona .ne. 3) .or. (tecplot .lt. 5))) then
          call exchange_higher_av(n)
          call average_stresses(n)
       end if
@@ -6547,6 +6604,8 @@ contains
          tz1 = 0.00
       else
          tz1 = t
+         ! the averaging time stored in RESTARTAV.dat: averaging need not have started at t = 0
+         if ((averaging .eq. 1) .and. (avg_time_restart .ge. zero)) tz1 = avg_time_restart
       end if
 
 !$omp end master

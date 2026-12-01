@@ -27,6 +27,20 @@ contains
       end if
    end subroutine exact_riemann_solver
 
+   subroutine allaire_density_flux(flux)
+      ! Allaire multispecies (mp_modelc = 0) only: the mixture density used by the solvers is the sum of the
+      ! partial densities, while the stored total density (variable 1) is a separate conserved variable. A
+      ! flux for variable 1 that mixes the two lets them drift apart, so it is replaced by the sum of the
+      ! partial-density fluxes, which keeps variable 1 equal to that sum. No effect for any other model.
+      implicit none
+#ifdef xpu
+!$omp declare target
+#endif
+      real, intent(inout) :: flux(nof_variables + turbulenceequations + passivescalar)
+      if ((multispecies .ne. 1) .or. (mp_modelc .ne. 0)) return
+      flux(1) = sum(flux(dimensiona + 3:dimensiona + 2 + nof_species))
+   end subroutine allaire_density_flux
+
    subroutine hll_riemann_solver(n, cleft_rot, cright_rot, hllcflux, mp_source1, srf_speedrot, cleft_raw, cright_raw)
       implicit none
 #ifdef xpu
@@ -101,6 +115,8 @@ contains
             mp_source1 = 0.5e0 * (ul + ur)
          end if
       end if
+      call allaire_density_flux(hllcflux)
+
    end subroutine hll_riemann_solver
    subroutine hllc_riemann_solver(n, iconsidered, facex, cleft_rot, cright_rot, hllcflux, mp_source1, srf_speedrot)
       implicit none
@@ -324,6 +340,8 @@ contains
                & passivescalar) - srf_speedrot(2) * urstar(1:nof_variables + turbulenceequations + passivescalar)
          end if
       end if
+
+      call allaire_density_flux(hllcflux)
 
    end subroutine hllc_riemann_solver
 
@@ -1380,6 +1398,8 @@ contains
 
       end if
 
+      call allaire_density_flux(hllcflux)
+
    end subroutine rusanov_riemann_solver
 
    subroutine estimate_waves(n, rotvl, rotvr, sl, sm, sr)
@@ -1715,6 +1735,8 @@ contains
       !sr(1)=abs(ur)+sqrt(gamma*pr/rr)
       !hllcflux(:)=0.50*(fl(:)+fr(:))-0.50*max(abs(sl(1)),abs(sr(1)))*(cright_rot(:)-cleft_rot(:))
       !end if
+
+      call allaire_density_flux(hllcflux)
 
    end subroutine hllc_riemann_solver2d
 
@@ -2217,6 +2239,8 @@ contains
          & passivescalar) + fr(1:nof_variables + turbulenceequations + passivescalar)) - 0.50 * max(abs(sl(1)), &
          & abs(sr(1))) * (cright_rot(1:nof_variables + turbulenceequations + passivescalar) - cleft_rot(1:nof_variables + &
          & turbulenceequations + passivescalar))
+
+      call allaire_density_flux(hllcflux)
 
    end subroutine rusanov_riemann_solver2d
 

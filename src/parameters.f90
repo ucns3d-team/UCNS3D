@@ -516,6 +516,12 @@ contains
       read (15, *)
       read (15, *)
       read (15, *) averaging
+      ! averaging on: all 3D statistics are stored (avg_level 5); inviscid runs are reduced to level 1 at allocation
+      if (averaging .gt. 1) averaging = 1
+      avg_level = 5 * averaging
+      avg_time_restart = -1.0e0
+      nof_avg_vol = 0
+      avg_nwall = 0
       read (15, *)
       read (15, *)
       read (15, *) outsurf, iforce, surfshear

@@ -2994,7 +2994,7 @@ contains
          if (ineedhalo > 0) nh = halo_total
          if (ineedhalos > 0) nhs = halos_total
       end if
-      allocate (ielem_hllsw(xmpielrank(n)), hllsw_p(xmpielrank(n), 0:dimensiona))
+      allocate (ielem_hllsw(xmpielrank(n)), hllsw_p(xmpielrank(n), 0:dimensiona + 1))
       allocate (hllsw_halo(max(1, nh)), hllsw_send(max(1, nhs)))
       ielem_hllsw = 0.0e0; hllsw_p = 0.0e0; hllsw_halo = 0.0e0; hllsw_send = 0.0e0
    end subroutine hybrid_riemann_setup
@@ -3077,7 +3077,14 @@ contains
       ! difference, so it does not depend on the frame: a shock moving into gas at rest is detected, while
       ! smooth expansions on coarse cells (sphere shoulder, expansion corners) keep HLLC, so the boundary
       ! layer is not smeared there, and contacts/shear layers (no compression) keep HLLC as well.
-      ! hllsw_p(i, 0) holds the cell pressure (+pinf) and hllsw_p(i, 1:nd) the cell velocity.
+      ! A compressed face only counts when its velocity jump is shock-like: across a shock (and between the
+      ! states inside a captured one) (du_n)^2 = dp * d(1/rho). The face counts if
+      ! (du_n)^2 >= hllsw_rh^2 * |dp * d(1/rho)|, with du_n the velocity jump along x_N - x_P. In the near-wall
+      ! part of a boundary layer the velocities are far too small for the pressure jump (e.g. the wall cells at
+      ! a sharp expansion corner: 7 m/s against 550 m/s), so those cells keep HLLC; HLL there smears the
+      ! boundary layer and overpredicts the wall heat flux.
+      ! hllsw_p(i, 0) holds the cell pressure (+pinf), hllsw_p(i, 1:nd) the cell velocity and
+      ! hllsw_p(i, nd + 1) the cell density.
       ! The state of a neighbour on another rank comes from solhir, which exchange_higher has already filled
       ! with the same stage solution (u_c_val(:,1,:)), so only the sensor value itself is exchanged.
       ! ielem_hllsw = 0 for s <= hllsw_lo (pure HLLC), 1 for s >= hllsw_hi (pure HLL), linear in between.
@@ -3086,7 +3093,7 @@ contains
       implicit none
       integer, intent(in) :: n
       integer :: i, l, ie, bc, group, row, kmaxe, nd, k
-      real :: pinf, gm, pi, pj, s, dvn
+      real :: pinf, gm, pi, pj, s, dvn, rj, dd
       if (iriemann /= 8) return
       kmaxe = xmpielrank(n)
       ie = dimensiona + 2
@@ -3110,6 +3117,7 @@ contains
             call cons2prim(n, q(1:nof_variables), pinf, gm)
             hllsw_p(i, 0) = q(ie) + pinf
             hllsw_p(i, 1:dimensiona) = q(2:dimensiona + 1)
+            hllsw_p(i, dimensiona + 1) = q(1)
          end block
       end do
 #ifdef xpu
@@ -3125,10 +3133,10 @@ contains
 !$omp& map(alloc: ielem_dih2, solhir) &
 !$omp& map(alloc: ielem_ineigh, rec_ihexn, rec_ihexl, rec_local, ielem_indexi, halo_offset) &
 !$omp& map(alloc: gamma_in, mp_janaf, mp_m, mp_pinf, mp_thigh_in, mp_tlow_in, mp_tmid_in, rg_hzero, rg_molm) &
-!$omp& private(i, l, bc, group, row, pi, pj, s, k, dvn, pinf, gm)
+!$omp& private(i, l, bc, group, row, pi, pj, s, k, dvn, rj, dd, pinf, gm)
 #else
 !$omp do &
-!$omp& private(i, l, bc, group, row, pi, pj, s, k, dvn, pinf, gm)
+!$omp& private(i, l, bc, group, row, pi, pj, s, k, dvn, rj, dd, pinf, gm)
 #endif
       do i = 1, kmaxe
        block
@@ -3144,6 +3152,7 @@ contains
             if (ielem_ineighb(i, l) == n) then
                pj = hllsw_p(ielem_ineigh(i, l), 0)
                vj(1:nd) = hllsw_p(ielem_ineigh(i, l), 1:nd)
+               rj = hllsw_p(ielem_ineigh(i, l), nd + 1)
             else
                group = rec_ihexn(rec_local(i), 1, ielem_indexi(i, l))
                row = halo_offset(group) + rec_ihexl(i, 1, ielem_indexi(i, l)) - 1
@@ -3151,6 +3160,7 @@ contains
                call cons2prim(n, q(1:nof_variables), pinf, gm)
                pj = q(ie) + pinf
                vj(1:nd) = q(2:nd + 1)
+               rj = q(1)
             end if
             if (min(pi, pj) <= 0.0e0) then
                s = huge(1.0e0)
@@ -3159,10 +3169,16 @@ contains
             if (rungekutta .ge. 2) then
                ! ielem_dih2 is only filled for rungekutta >= 2; otherwise every jump is counted
                dvn = 0.0e0
+               dd = 0.0e0
                do k = 1, nd
                   dvn = dvn + (vj(k) - hllsw_p(i, k)) * ielem_dih2(i, l, k)
+                  dd = dd + ielem_dih2(i, l, k)**2
                end do
-               if (dvn >= 0.0e0) cycle   ! no compression across this face: expansion, contact or shear
+               if (dvn >= 0.0e0) cycle   ! not compressed across this face: expansion, contact or pure shear
+               ! shock-like velocity jump only: (du_n)^2 >= hllsw_rh^2 * |dp * d(1/rho)|, du_n = dvn / |d|
+               if ((rj > 0.0e0) .and. (hllsw_p(i, nd + 1) > 0.0e0)) then
+                  if (dvn**2 < hllsw_rh**2 * dd * abs((pi - pj) * (1.0e0 / hllsw_p(i, nd + 1) - 1.0e0 / rj))) cycle
+               end if
             end if
             s = max(s, abs(pi - pj) / min(pi, pj))
          end do

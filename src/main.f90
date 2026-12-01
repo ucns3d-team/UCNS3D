@@ -628,6 +628,8 @@ PROGRAM UCNS3D
    call initialise(n)
    !!$omp end parallel
 
+   ! wall faces for the time-averaged wall statistics (needed before the averaged restart is read)
+   call averaging_wall_setup(n)
    if (restart .gt. 0) then
       call rest_read(n)
    else
@@ -683,8 +685,14 @@ PROGRAM UCNS3D
          write (st_n_threads, fmt='(i10)') thread_n
          statfile = "stats_mpi_"//trim(adjustl(st_n_cpu))//"_threads_"//trim(adjustl(st_n_threads))//".txt"
          open (133, file=statfile, form='formatted', status='replace', action='write')
+         if (rungekutta .eq. 11) then
+            ! dual time: sums over all inner iterations of each physical step, n_inner = inner iterations
+            write (133, '(5x,a3,14a11,a8)') "#it", "t_time", "t_comm", "t_comp", "t_dgint", "t_halo", "t_recon", &
+               & "t_bound", "t_adda", "t_flux", "t_impsolv", "t_imphalo", "t_resid", "t_update", "t_other", "n_inner"
+         else
          write (133, '(5x,a2,1x,a11,a11,a11,a11,a11,a11,a11,a11,a11,a11)') "#it", "t_time", "t_comm", "t_comp", "t_dgint", &
             & "t_halo", "t_recon", "t_bound", "t_adda", "t_flux", "t_update"
+         end if
          close (133)
 
       end if
