@@ -1,0 +1,10 @@
+# Tutorial 11 main run, 2 MPI x 5 OpenMP (urun). CWENO3 (3 1 3 1 1 / 1 5 0 1000), RK3, CFL 0.9, t_final = 700e-6 s
+# run        cells    h_fine[mm]  cells_across_bubble  iterations  wall[s]
+main_n32     108544   3.125       16                   1559        1715.5
+# helium volume (integral of the volume fraction): 6.2207e-05 m3 at t = 0, 4.7538e-05 m3 at t = 700 us (ratio 0.764;
+#   isentropic compression of helium by the pressure ratio 159060/101325 gives 0.762)
+# largest helium volume fraction: 0.950 at t = 0, 0.927 at 347 us, 0.901 at 474 us, 0.859 at 700 us
+# boundaries (history.dat): inflow boundary cells at p = 159060 Pa, u = 114.49 m/s to 5 digits until 347 us;
+#   at 700 us p = 158450-158541 Pa (-0.4 %), u = 115.3-115.5 m/s; outflow boundary cells 101325 Pa until 609 us,
+#   101526-101585 Pa (+0.2 %) at 700 us (front of the smeared shock; shock position 0.189 m)
+# benchmark used for sizing: N = 20 mesh, 30400 cells, 100 iterations in 31 s

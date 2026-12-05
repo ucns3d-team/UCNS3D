@@ -1,0 +1,7 @@
+# Tutorial 3 runs, 2 MPI x 5 OpenMP (urun). t_final = 0.2, RK3, CFL 0.9, characteristic variables.
+# run            cells   line30        iterations  wall[s]   max_density  stem_foot_x(wall, rho>4)
+n90_w5_hyb       32400   3 8 5 7 1     1543        573.5     21.8085      2.795
+n90_w5_hllc      32400   3 1 5 7 1     1624        598.3     21.8302      2.870
+n90_w5_rus       32400   3 2 5 7 1     1490        542.4     20.5749      2.770
+n90_w3_hllc      32400   3 1 3 7 1     1670        156.0     21.6531      2.875
+n120_w5_hllc     57600   3 1 5 7 1     2236       1620.5     22.3453      -

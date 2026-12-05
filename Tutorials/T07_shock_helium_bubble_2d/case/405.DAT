@@ -1,0 +1,3 @@
+!---- initial condition 405: perturbation of the bubble surface, r = 0.025 + A cos(n theta) ----!
+0.0		!A: amplitude in metres (0 = circular bubble)
+8		!n: number of waves around the bubble

@@ -1,0 +1,16 @@
+NACA 0012, M = 0.15, Re = 6e6, alpha = 10 deg, Spalart-Allmaras, C-mesh 26208 cells (2 MPI x 5 OpenMP)
+
+run                      iterations   wall time   CL (FORCE.dat)   CD (FORCE.dat)
+step 1  MUSCL 2          0-40000      611 s       1.083052         0.02126644
+step 2  WENO 3 restart   40000-60000  710 s       1.073480         0.01187777
+extra   MUSCL 2 + lmach  0-40000      664 s       1.070863         0.01672914
+reference NASA TMR SA (CFL3D, 897x257)            1.0909           0.01231
+
+surface.py (integration of SURF_*.vtu)
+MUSCL 2: 200 wall faces, CL = 1.0830, CD = 0.02127 (pressure 0.01498 + friction 0.00629)
+WENO 3 : 200 wall faces, CL = 1.0728, CD = 0.00917 (pressure 0.00616 + friction 0.00301)   <- friction in the surface file is too low, see README
+friction drag from the first-cell velocity (tau = mu u / y):  MUSCL 2 0.00578,  WENO 3 0.00553
+friction drag of WENO 3 implied by FORCE.dat: 0.01188 - 0.00616 = 0.00572
+
+Cp minimum / maximum:   MUSCL 2  -5.455 / 1.060     WENO 3  -5.580 / 0.992
+y+ of the first cell centre (MUSCL 2 solution, Cf from the surface file): mean 0.68, maximum 1.85

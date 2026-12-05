@@ -1,0 +1,19 @@
+# restart from t = 1500 of the main run to t = 1800; last 6 periods analysed (analyse_forces.py --periods 6)
+## run 1: time step 0.125 (MUSCL 2), 2400 steps, wall time 217.774280325 s
+analysed 6 periods, t = 1587.3 to 1773.0  (t U/D = 317.5 to 354.6)
+period T            = 30.962   (248 time steps)
+Strouhal number     = 0.1615
+mean CD             = 1.3569
+CD amplitude        = 0.0111
+mean CL             = -0.0002
+CL amplitude        = 0.3413
+CL rms              = 0.2410
+## run 2: WENO 3 (time step 0.25), 1200 steps, wall time 316.972211250 s
+analysed 6 periods, t = 1587.4 to 1773.1  (t U/D = 317.5 to 354.6)
+period T            = 30.952   (124 time steps)
+Strouhal number     = 0.1615
+mean CD             = 1.3445
+CD amplitude        = 0.0099
+mean CL             = 0.0003
+CL amplitude        = 0.3134
+CL rms              = 0.2208

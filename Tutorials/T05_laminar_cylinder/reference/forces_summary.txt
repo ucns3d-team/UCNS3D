@@ -1,0 +1,9 @@
+analysed 8 periods, t = 1245.4 to 1494.3  (t U/D = 249.1 to 298.9)
+period T            = 31.110   (124 time steps)
+Strouhal number     = 0.1607
+mean CD             = 1.3540
+CD amplitude        = 0.0105
+mean CL             = -0.0002
+CL amplitude        = 0.3348
+CL rms              = 0.2364
+wrote ../figures/forces.png and the .pdf next to it

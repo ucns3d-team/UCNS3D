@@ -1,0 +1,23 @@
+# Taylor-Green vortex Re=1600, UCNS3D, 2 MPI x 5 OpenMP. -dK/dt evaluated from K over windows of 0.1 time units (tgv_post.py table)
+# DNS reference (van Rees et al. 2011): peak -dK/dt = 0.01293 at t = 8.98
+# label  steps  t_end  eps(first step)  peak_eps  t_peak  K/K0(t=5)  K/K0(t=10)  2nu*enstrophy at t_peak
+muscl2_32        2942  10.000 8.6806e-03 0.01613  2.25 0.4786 0.2313 0.00043
+muscl2_lm_32     2960  10.000 1.0126e-03 0.01253  5.35 0.7718 0.3893 0.00099
+weno3_lm_32      2962  10.000 8.3553e-04 0.01312  5.55 0.7897 0.4171 0.00088
+muscl2_lm_48     4471  10.000 6.6768e-04 0.01251  5.85 0.8330 0.4247 0.00151
+dg_p2_16         7997  10.000 -8.4408e-04 0.01610  5.95 0.7832 0.4109 nan
+linear3_lm_32    3102  10.000 8.4086e-04 0.00697  3.65 3.1657 3.4680 0.00086
+
+# timings: run  setup[s]  steps  wall[s]  s/step
+muscl2_32          0.48   2942     301.5 .102330
+muscl2_lm_32       0.47   2960     356.3 .120197
+weno3_lm_32       10.43   2962    3810.6 1.28298
+muscl2_lm_48       1.77   4471    1829.5 .408791
+dg_p2_16           0.88   7997    4832.1 .604124
+linear3_lm_32      0.81   3102    1827.2 .588768
+# short tests on 32^3 (not run to t=10): scheme  steps  setup[s]  s/step  -dK/dt(first step)
+weno5(3 1 5 7 1, lmach 0)   25   314    15     5.57e-4   (stopped by hand after 25 steps)
+weno3(3 1 3 7 1, lmach 0)   20   10.5   1.25   6.19e-3
+cweno3(3 1 3 7 1, ees=5, lmach 0) 20  2.4  0.95  3.17e-2
+linear3(1 1 3 7 1, lmach 0) 20   0.8    0.57   6.27e-3
+# DG tests: 16^3 P2 CFL 0.15: 50 steps, dt=1.53e-4, 0.61 s/step; 12^3 P2 CFL 1.2: 400 steps, dt=1.64e-3, 0.23 s/step, stable

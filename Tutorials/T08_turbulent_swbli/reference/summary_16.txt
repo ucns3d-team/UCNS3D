@@ -1,0 +1,11 @@
+case alpha = 16 deg, plate length L = 2.4 m, files OUT_20000.vtu / SURF_20000.vtu
+free stream: M = 2.8500, T = 100.00 K, p = 23500.0 Pa, rho = 0.81866 kg/m3, U = 571.34 m/s, mu = 7.4243e-06 Pa s, Re/m = 6.3000e+07
+inviscid oblique shock: shock angle = 34.49 deg, p2/p1 = 2.8713, M2 = 2.0954
+reference station x = 2.2995 m (s = -0.1005 m): delta99 = 24.361 mm, delta* = 7.139 mm, theta = 1.509 mm, Re_theta = 9.5071e+04, cf = 1.13543e-03, p_wall/p_inf = 1.0170, T_wall cell = 245.6 K
+y+ of the first cell centre: max 1.047, mean 0.702; at reference station 0.536
+wall pressure: max p/p_inf = 2.8962, at the last 5 mm of the ramp = 2.8917
+minimum cf near the corner = -3.91590e-04 at s = -0.50 mm
+separation at s = -3.23 mm  (s/delta0 = -0.133, delta0 = 24.36 mm)
+reattachment at s = 2.24 mm  (s/delta0 = 0.092, delta0 = 24.36 mm)
+separation length = 5.47 mm  (0.225 delta0)
+upstream influence (p_wall 5 % above the undisturbed value) starts at s = -3.50 mm (s/delta0 = -0.144)

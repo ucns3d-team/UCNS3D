@@ -1,0 +1,16 @@
+# Tutorial 7 runs, 2 MPI x 5 OpenMP (urun). CWENO5 (3 1 5 1 1 / 3 5 0 1000), RK3, CFL 0.8, t_final = 983e-6 s
+# run          cells   h_fine[mm]  cells_across_bubble  iterations  wall[s]
+main_n72       20592   1.389       36                   3895        717.6
+fine_n100      38400   1.000       50                   5479        1887.9
+# mean interface velocities [m/s], straight-line fit of the solver's pos1/pos2/pos3.dat,
+# time counted from the moment the shock reaches the bubble (t0 = 60e-6 s)
+# run          upstream(10-52us)  jet(140-240us)  downstream(140-240us)
+main_n72       177.1              211.8           147.9
+fine_n100      176.1              215.1           148.4
+# reference values quoted in the UCNS3D paper: Haas & Sturtevant experiment 170+-17, 230+-23, 145+-15;
+# Coralic & Colonius WENO5 173, 230, 145
+# boundaries (history_n72.dat / history_n100.dat): inflow boundary cells keep p = 159060 Pa, u = 114.49 m/s exactly
+# until the upstream-running waves from the bubble arrive (first deviation > 0.1 %: between 639 and 668 us for n72,
+# between 658 and 675 us for n100); at 983 us they hold p = 152.6-154.3 kPa, u = 122.2-125.3 m/s (n72).
+# the shock reaches the outflow boundary between 726 and 755 us.
+# wrong_inflow_sign: n100 mesh, u = -114.49 on line 18, 300 iterations (t = 67.5 us), wall 103 s
