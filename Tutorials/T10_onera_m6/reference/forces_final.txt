@@ -1,0 +1,5 @@
+# reference area 0.7532 m2; FORCE.dat columns 3 and 4 divided by it
+iterations 3230
+CL last 0.27756   mean of last 10% 0.27835   min/max of last 10% 0.27756 0.27906
+CD last 0.02029   mean of last 10% 0.02026   min/max of last 10% 0.02021 0.02029
+residual / first residual at the end: 3.023e-04 1.373e-03 3.979e-04 2.853e-04 3.917e-04 3.933e-02

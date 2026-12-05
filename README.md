@@ -42,6 +42,7 @@ src/          Fortran source code
 docs/         documentation and whitepaper material
 scripts/      example run scripts for local and HPC systems
 tests/        representative test workflows
+Tutorials/    eleven step-by-step tutorial cases (see Tutorials/README.md)
 bin/lib/      optional third-party or platform-specific libraries
 ```
 
@@ -240,9 +241,35 @@ UCNS3D output can be post-processed with:
 - [Tecplot](https://www.tecplot.com/)
 - [VisIt](https://wci.llnl.gov/simulation/computer-codes/visit)
 
+## Tutorials
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24867499.svg)](https://doi.org/10.5281/zenodo.24867499)
+
+Eleven step-by-step tutorials are provided in the [Tutorials](Tutorials/README.md) folder. They run on a workstation in a few seconds to about half an hour each and cover the finite-volume and Discontinuous Galerkin schemes in 2D and 3D:
+
+| # | Case | Dim | Equations |
+|---:|---|---|---|
+| 1 | [Linear advection, order of accuracy and limiters](Tutorials/T01_linear_advection_fv/README.md) | 2D | Linear advection |
+| 2 | [Linear advection with DG](Tutorials/T02_linear_advection_dg/README.md) | 2D | Linear advection |
+| 3 | [Double Mach reflection](Tutorials/T03_double_mach_reflection/README.md) | 2D | Euler |
+| 4 | [Kelvin–Helmholtz instability](Tutorials/T04_kelvin_helmholtz/README.md) | 2D | Euler |
+| 5 | [Laminar cylinder, Re = 100](Tutorials/T05_laminar_cylinder/README.md) | 2D | Navier–Stokes |
+| 6 | [NACA 0012 aerofoil](Tutorials/T06_naca0012_rans/README.md) | 2D | RANS (Spalart–Allmaras) |
+| 7 | [Shock–helium bubble](Tutorials/T07_shock_helium_bubble_2d/README.md) | 2D | Multicomponent Euler |
+| 8 | [Turbulent shock / boundary-layer interaction](Tutorials/T08_turbulent_swbli/README.md) | 2D | RANS (Spalart–Allmaras) |
+| 9 | [Taylor–Green vortex, Re = 1600](Tutorials/T09_taylor_green_vortex/README.md) | 3D | Navier–Stokes (implicit LES) |
+| 10 | [ONERA M6 wing](Tutorials/T10_onera_m6/README.md) | 3D | RANS (Spalart–Allmaras) |
+| 11 | [Shock–helium bubble in 3D](Tutorials/T11_shock_helium_bubble_3d/README.md) | 3D | Multicomponent Euler |
+
+Each tutorial page gives the problem description, the mesh, the input file, the commands to type and the results to expect. The repository holds the pages, Gmsh scripts, input files and plotting tools. The meshes and the full results of our own runs are in the Zenodo dataset *UCNS3D Tutorials (v1.0)*:
+
+**Tutorial dataset:** [UCNS3D Tutorials (v1.0)](https://doi.org/10.5281/zenodo.24867499), doi:10.5281/zenodo.24867499
+
+Start with [Tutorial 1](Tutorials/T01_linear_advection_fv/README.md), which explains the workflow that all the others reuse.
+
 ## Example Cases
 
-Representative test cases are available from:
+Further test cases from earlier releases are available from:
 
 - [tests1](https://doi.org/10.5281/zenodo.3375432)
 - [tests2](https://doi.org/10.5281/zenodo.6538622)

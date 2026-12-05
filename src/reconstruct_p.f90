@@ -2377,6 +2377,12 @@ contains
             call compute_eigenvectors2d(n, rveigl, rveigr, eigvl, eigvr, gamma)
          end if
 
+         ! The eigenvectors above are those of the face-normal flux Jacobian, i.e. they act on states
+         ! rotated to the face frame (T*U). The polynomial coefficients projected below are in the global
+         ! frame, so the matrices are expressed in the global frame here: L <- L*T and R <- T^-1*R
+         ! (T is orthogonal, so each row of L and each column of R is rotated back).
+         call eigenvectors_to_global_frame(angle1, angle2, eigvl, eigvr)
+
          ! quadrature points on this face
          if (dimensiona .eq. 3) then
             if (ielem_types_faces(i, l) .eq. 5) then
@@ -2498,6 +2504,12 @@ contains
             call compute_eigenvectors2d(n, rveigl, rveigr, eigvl, eigvr, gamma)
          end if
 
+         ! The eigenvectors above are those of the face-normal flux Jacobian, i.e. they act on states
+         ! rotated to the face frame (T*U). The polynomial coefficients projected below are in the global
+         ! frame, so the matrices are expressed in the global frame here: L <- L*T and R <- T^-1*R
+         ! (T is orthogonal, so each row of L and each column of R is rotated back).
+         call eigenvectors_to_global_frame(angle1, angle2, eigvl, eigvr)
+
          ! quadrature points on this face
          if (dimensiona .eq. 3) then
             if (ielem_types_faces(i, l) .eq. 5) then
@@ -2556,6 +2568,38 @@ contains
 
    end subroutine characteristic_reconstruction_weno
 
+   subroutine eigenvectors_to_global_frame(angle1, angle2, eigvl, eigvr)
+      implicit none
+!> @brief
+!> expresses the left/right eigenvector matrices of the face-normal Jacobian in the global frame:
+!> eigvl <- eigvl*T, eigvr <- T^-1*eigvr, with T the rotation applied by rotatef/rotatef2d
+#ifdef xpu
+!$omp declare target
+#endif
+      real, intent(in) :: angle1, angle2
+      real, intent(inout) :: eigvl(gpu_max_nvar, gpu_max_nvar), eigvr(gpu_max_nvar, gpu_max_nvar)
+      real :: vin(1:gpu_max_nvar), vout(1:gpu_max_nvar)
+      integer :: k
+
+      do k = 1, nof_variables
+         vin(1:nof_variables) = eigvl(k, 1:nof_variables)
+         if (dimensiona .eq. 3) then
+            call rotateb(n, vout, vin, angle1, angle2)
+         else
+            call rotateb2d(n, vout, vin, angle1, angle2)
+         end if
+         eigvl(k, 1:nof_variables) = vout(1:nof_variables)
+
+         vin(1:nof_variables) = eigvr(1:nof_variables, k)
+         if (dimensiona .eq. 3) then
+            call rotateb(n, vout, vin, angle1, angle2)
+         else
+            call rotateb2d(n, vout, vin, angle1, angle2)
+         end if
+         eigvr(1:nof_variables, k) = vout(1:nof_variables)
+      end do
+   end subroutine eigenvectors_to_global_frame
+
    subroutine char_build_limiteddw_cweno(i, iadmis, ideg, lamc, inv_lamc1, eigvl, c, divbyzero, power, limiteddw_c)
       implicit none
 #ifdef xpu
@@ -2563,7 +2607,9 @@ contains
 #endif
       integer, intent(in) :: i, iadmis, ideg, c, power
       real, intent(in) :: lamc(typesten), inv_lamc1, divbyzero
-      real, intent(in) :: eigvl(nof_variables, nof_variables)
+      ! same shape as the actual argument (declared gpu_max_nvar x gpu_max_nvar in the callers); with
+      ! (nof_variables, nof_variables) here the entries were read from the wrong storage positions
+      real, intent(in) :: eigvl(gpu_max_nvar, gpu_max_nvar)
       real, intent(out) :: limiteddw_c(0:idegfree)
 
       integer :: ll, ll2, k, j, itarget, kdot
@@ -2712,7 +2758,9 @@ contains
 #endif
       integer, intent(in) :: i, iadmis, ideg, c, power
       real, intent(in) :: lwcx1, divbyzero
-      real, intent(in) :: eigvl(nof_variables, nof_variables)
+      ! same shape as the actual argument (declared gpu_max_nvar x gpu_max_nvar in the callers); with
+      ! (nof_variables, nof_variables) here the entries were read from the wrong storage positions
+      real, intent(in) :: eigvl(gpu_max_nvar, gpu_max_nvar)
       real, intent(out) :: limiteddw_c(0:idegfree)
 
       integer :: ll, k, j, kdot
