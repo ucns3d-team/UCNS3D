@@ -11,7 +11,8 @@ module local
    ! Built once before cell workers start; lookups never mutate this table.
    type :: stencil_remote_lookup
       private
-      integer, allocatable :: ids(:), owners(:), groups(:), rows(:)
+      integer(gid), allocatable :: ids(:)
+      integer, allocatable :: owners(:), groups(:), rows(:)
    end type stencil_remote_lookup
 
    ! Host geometry for the optional diagnostic and profile-controlled viscous GG fallback.
@@ -25,7 +26,8 @@ contains
       implicit none
       type(stencil_remote_lookup), intent(out) :: table
       integer(kind=lookup_int64) :: entries
-      integer :: group, row, gid, owner, slot, capacity
+      integer :: group, row, owner, slot, capacity
+      integer(gid) :: cell_gid
       entries = 0
       do group = 1, direcexr(1)%tot
          entries = entries + int(direcexr(group)%muchineed(1), lookup_int64)
@@ -39,18 +41,18 @@ contains
       do group = 1, direcexr(1)%tot
          owner = diexcordr(group)%procid
          do row = 1, direcexr(group)%muchineed(1)
-            gid = direcexr1(group)%whatineed(row)
-            if (gid <= 0) error stop 'invalid global cell ID in prestore receive list'
-            slot = stencil_remote_hash(gid, owner, capacity)
+            cell_gid = direcexr1(group)%whatineed(row)
+            if (cell_gid <= 0) error stop 'invalid global cell ID in prestore receive list'
+            slot = stencil_remote_hash(cell_gid, owner, capacity)
             do while (table%ids(slot) /= 0)
-               if (table%ids(slot) == gid .and. table%owners(slot) == owner) exit
+               if (table%ids(slot) == cell_gid .and. table%owners(slot) == owner) exit
                slot = mod(slot, capacity) + 1
             end do
             if (table%ids(slot) /= 0) then
                ! Match the legacy search: first match within a receive group.
                if (table%groups(slot) == group) cycle
             end if
-            table%ids(slot) = gid
+            table%ids(slot) = cell_gid
             table%owners(slot) = owner
             table%groups(slot) = group
             table%rows(slot) = row
@@ -58,24 +60,26 @@ contains
       end do
    end subroutine build_stencil_remote_lookup
 
-   pure integer function stencil_remote_hash(gid, owner, capacity) result(slot)
+   pure integer function stencil_remote_hash(cell_gid, owner, capacity) result(slot)
       implicit none
-      integer, intent(in) :: gid, owner, capacity
-      slot = int(modulo(int(gid, lookup_int64) + 104729_lookup_int64 * int(owner, lookup_int64), &
+      integer(gid), intent(in) :: cell_gid
+      integer, intent(in) :: owner, capacity
+      slot = int(modulo(int(cell_gid, lookup_int64) + 104729_lookup_int64 * int(owner, lookup_int64), &
          int(capacity, lookup_int64))) + 1
    end function stencil_remote_hash
 
-   subroutine find_stencil_remote(gid, owner, group, row, table)
+   subroutine find_stencil_remote(cell_gid, owner, group, row, table)
       implicit none
-      integer, intent(in) :: gid, owner
+      integer(gid), intent(in) :: cell_gid
+      integer, intent(in) :: owner
       integer, intent(out) :: group, row
       type(stencil_remote_lookup), intent(in) :: table
       integer :: slot, first
       group = 0; row = 0
-      slot = stencil_remote_hash(gid, owner, size(table%ids))
+      slot = stencil_remote_hash(cell_gid, owner, size(table%ids))
       first = slot
       do while (table%ids(slot) /= 0)
-         if (table%ids(slot) == gid .and. table%owners(slot) == owner) then
+         if (table%ids(slot) == cell_gid .and. table%owners(slot) == owner) then
             group = table%groups(slot); row = table%rows(slot)
             return
          end if
@@ -465,9 +469,9 @@ contains
                if (diexchanger(k)%procid .eq. diexchanges(j)%procid) then
 
                   call mpi_sendrecv(diexboundhiss(j)%vertpp(1:diexchanges(j)%muchtheyneed(1), 1:i_cnt2) &
-                     & , diexchanges(j)%muchtheyneed(1) * i_cnt2, mpi_integer, diexchanges(j)%procid, &
+                     & , diexchanges(j)%muchtheyneed(1) * i_cnt2, gid_mpi, diexchanges(j)%procid, &
                      & diexchanges(j)%procid, diexboundhirr(k)%vertpp(1:diexchanger(k)%muchineed(1), 1:i_cnt2), &
-                     & diexchanger(k)%muchineed(1) * i_cnt2, mpi_integer, diexchanges(j)%procid, &
+                     & diexchanger(k)%muchineed(1) * i_cnt2, gid_mpi, diexchanges(j)%procid, &
                      & icpuid, mpi_comm_world, status, ierror)
                end if
             end do
@@ -534,9 +538,9 @@ contains
             do j = 1, tndl
                if (diexboundhirr(k)%procid .eq. diexboundhiss(j)%procid) then
                   call mpi_sendrecv(diexboundhiss(j)%vertpp(1:diexchanges(j)%muchtheyneed(1), 1:i_cnt2) &
-                     & , diexchanges(j)%muchtheyneed(1) * i_cnt2, mpi_integer, diexboundhiss(j)%procid, &
+                     & , diexchanges(j)%muchtheyneed(1) * i_cnt2, gid_mpi, diexboundhiss(j)%procid, &
                      & icpuid, diexboundhirr(k)%vertpp(1:diexchanger(k)%muchineed(1), 1:i_cnt2), &
-                     & diexchanger(k)%muchineed(1) * i_cnt2, mpi_integer, diexboundhirr(k)%procid, &
+                     & diexchanger(k)%muchineed(1) * i_cnt2, gid_mpi, diexboundhirr(k)%procid, &
                      & diexboundhirr(k)%procid, mpi_comm_world, status, ierror)
                end if
             end do
@@ -647,7 +651,7 @@ contains
       type(stencil_remote_lookup), intent(in) :: remote_lookup
       integer, intent(in) :: n, iconsi
       integer :: i, j, l, ixff, ixsst, ikg, ismp, inv, ineedt, ikg2, in_sten, k, itarget
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -777,7 +781,7 @@ contains
       implicit none
       type(stencil_remote_lookup), intent(in) :: remote_lookup
       integer, intent(in) :: n, iconsi
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -898,9 +902,9 @@ contains
       integer :: mm_j
       real :: mm_old(1:dimensiona)
       integer, intent(in) :: iconsi, n
-      integer :: i, j, k, l, kk, prk, jj, kmaxe, ineedt, jx2, jx, iivd, iivd3, facexx, ixxfff, in1, itarget, idum, eltype, n_node, &
-         & elem_dec
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer :: i, j, k, l, kk, prk, jj, kmaxe, ineedt, jx, iivd, iivd3, facexx, ixxfff, in1, itarget, idum, eltype, n_node, elem_dec
+      integer(gid) :: jx2
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -1440,9 +1444,9 @@ contains
       integer :: mm_i
       integer :: mm_j
       real :: mm_old(1:dimensiona)
-      integer :: i, j, k, l, kk, prk, jj, kmaxe, ineedt, jx2, jx, in1, facexx, ixxfff, ihgt, ihgj, itarget, idum, in_sten, nj, &
-         & elem_dec, eltype
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer :: i, j, k, l, kk, prk, jj, kmaxe, ineedt, jx, in1, facexx, ixxfff, ihgt, ihgj, itarget, idum, in_sten, nj, elem_dec, eltype
+      integer(gid) :: jx2
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -2727,12 +2731,14 @@ contains
 
    subroutine lsq_diagnostic_cell(i, shapes, gids, xx, yy, zz, values)
       implicit none
-      integer, intent(in) :: i, shapes(:,:), gids(:,:)
+      integer, intent(in) :: i, shapes(:,:)
+      integer(gid), intent(in) :: gids(:,:)
       real, intent(out) :: values(lsq_diag_fields)
       real, intent(in) :: xx(:,:,:), yy(:,:,:), zz(:,:,:)
       real :: xyz(3,8), ci(3), cj(3), ni(3), nj(3), hi, hj, ari, arj, dom, ali, dj, aj
       real :: fn(3), p(3,4), gamma_pair, span, angle, best, bestspan, bestangle
-      integer :: f,j,k,nv,nfv,navailable,nused,slot,gid
+      integer :: f,j,k,nv,nfv,navailable,nused,slot
+      integer(gid) :: cell_gid
       logical :: vi,vj
       values=0.0;values(1)=-1.0
       xyz=0.0
@@ -2760,8 +2766,8 @@ contains
          fn=fn/norm2(fn)
          ! Omit the two cap faces; only neighbouring cells along the layer.
          if(abs(dot_product(fn,ni))>=0.5) cycle
-         gid=ielem_ineighg(i,f)
-         if(gid<=0) cycle
+         cell_gid=ielem_ineighg(i,f)
+         if(cell_gid<=0) cycle
          navailable=navailable+1;slot=0
          do j=2,ielem_inumneighbours(i)
             if(gids(1,j)==gid) then
@@ -2796,7 +2802,7 @@ contains
    subroutine lsq_diagnostic_write(n)
       implicit none
       integer, intent(in) :: n
-      integer, allocatable :: output_nodes(:,:)
+      integer(gid), allocatable :: output_nodes(:,:)
       integer :: i,k
       character(32), parameter :: names(lsq_diag_fields)=[character(32) :: &
          'CurvatureGamma','FaceDistanceAR','LayerThickness','LayerAspectRatio', &

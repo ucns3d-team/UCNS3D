@@ -278,29 +278,32 @@ contains
 !> of different size
 
       implicit none
-      integer, intent(in) :: n, imaxe, isize, iperiodicity, typesten
+      integer, intent(in) :: n, isize, iperiodicity, typesten
+      integer(gid), intent(in) :: imaxe
       integer, allocatable, dimension(:), intent(in) :: xmpie, xmpin, xmpil
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
       type(aexchange), allocatable, dimension(:), intent(inout) :: diexchanges
       type(aexchange), allocatable, dimension(:), intent(inout) :: diexchanger
-      integer, allocatable, dimension(:, :, :, :), intent(in) :: ilocalstencil
+      integer(gid), allocatable, dimension(:, :, :, :), intent(in) :: ilocalstencil
       integer, intent(in) :: numneighbours, ischeme
       type(arecex), allocatable, dimension(:), intent(inout) :: direcexr !receive elements due to stencils
       type(arecex), allocatable, dimension(:), intent(inout) :: direcexs
-      integer, allocatable, dimension(:) :: totstenc, totstenc2
-      integer, allocatable, dimension(:) :: stenred
+      ! Lists of global cell IDs.
+      integer(gid), allocatable, dimension(:) :: totstenc, totstenc2
+      integer(gid), allocatable, dimension(:) :: stenred
       integer, allocatable, dimension(:) :: stenredproc
       type aliststencils
          integer :: procid
-         integer, allocatable, dimension(:) :: listsarray
+         integer(gid), allocatable, dimension(:) :: listsarray
       end type aliststencils
       integer, dimension(0:isize - 1) :: sendwh
       integer, dimension(0:isize - 1) :: listofpr
       integer, dimension(0:isize - 1) :: sendstwh
       type :: alistgog
          integer :: procid, imuch, iavc, iavt
-         integer, allocatable, dimension(:) :: globarray
-         integer, allocatable, dimension(:, :) :: nodex
+         ! globarray holds global cell IDs (or small face/quadrature indices); nodex global vertex IDs.
+         integer(gid), allocatable, dimension(:) :: globarray
+         integer(gid), allocatable, dimension(:, :) :: nodex
       end type alistgog
       type(aliststencils), allocatable, dimension(:) :: diliststen
       type(alistgog), allocatable, dimension(:) :: dilistgog, dilistside, dilistglo, dilistq
@@ -486,7 +489,8 @@ contains
                diexchanger1(i)%sideineedn(:) = dilistglo(tempint)%globarray(:)
                diexchanger1(i)%nodex(1:diexchanger(i)%muchineed(1), &
                   & 1:ifdn) = dilistside(tempint)%nodex(1:diexchanger(i)%muchineed(1), 1:ifdn)
-               diexchanger1(i)%qineed(1:diexchanger(i)%muchineed(1)) = dilistq(tempint)%globarray(1:diexchanger(i)%muchineed(1))
+               diexchanger1(i)%qineed(1:diexchanger(i)%muchineed(1)) = &
+                  & int(dilistq(tempint)%globarray(1:diexchanger(i)%muchineed(1)))
 
             end if
          end if
@@ -542,7 +546,7 @@ contains
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanges(k)%procid .eq. dilistside(i)%procid) then
-               diexchanges(k)%sidetheyneed(:) = dilistside(i)%globarray(:)
+               diexchanges(k)%sidetheyneed(:) = int(dilistside(i)%globarray(:))
 !                  diexchanges(k)%qtheyneed(:)=dilistq(i)%globarray(:)
             end if
          end do
@@ -553,9 +557,9 @@ contains
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
                call mpi_sendrecv(diexchanger1(i)%whatineed(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), mpi_integer, diexchanger(i)%procid, &
+                  & diexchanger(i)%muchineed(1), gid_mpi, diexchanger(i)%procid, &
                   & diexchanger(i)%procid, diexchanges1(k)%whattheyneed(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), mpi_integer, diexchanger(i)%procid, &
+                  & diexchanges(k)%muchtheyneed(1), gid_mpi, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -564,9 +568,9 @@ contains
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
                call mpi_sendrecv(diexchanger1(i)%nodex(1:diexchanger(i)%muchineed(1), 1:ifdn), &
-                  & diexchanger(i)%muchineed(1) * ifdn, mpi_integer, diexchanger(i)%procid, &
+                  & diexchanger(i)%muchineed(1) * ifdn, gid_mpi, diexchanger(i)%procid, &
                   & diexchanger(i)%procid, diexchanges1(k)%nodex(1:diexchanges(k)%muchtheyneed(1), 1:ifdn), &
-                  & diexchanges(k)%muchtheyneed(1) * ifdn, mpi_integer, diexchanger(i)%procid, &
+                  & diexchanges(k)%muchtheyneed(1) * ifdn, gid_mpi, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -591,9 +595,9 @@ contains
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
                call mpi_sendrecv(diexchanger1(i)%sideineedn(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), mpi_integer, diexchanger(i)%procid, &
+                  & diexchanger(i)%muchineed(1), gid_mpi, diexchanger(i)%procid, &
                   & diexchanger(i)%procid, diexchanges1(k)%sidetheyneedn(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), mpi_integer, diexchanger(i)%procid, &
+                  & diexchanges(k)%muchtheyneed(1), gid_mpi, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -874,7 +878,7 @@ contains
                if ((iavc .eq. 10000) .and. (iavt .ne. 10000)) then
                   call mpi_sendrecv(sumts(1:1), 1, mpi_integer, i, icpuid, &
                      & direcexs1(iavt)%whattheyneed(1:direcexs(iavt)%muchtheyneed(1)), direcexs(iavt)%muchtheyneed(1), &
-                     & mpi_integer, direcexs(iavt)%procid, direcexs(iavt)%procid, mpi_comm_world, status, ierror)
+                     & gid_mpi, direcexs(iavt)%procid, direcexs(iavt)%procid, mpi_comm_world, status, ierror)
                end if
                if ((iavc .eq. 10000) .and. (iavt .eq. 10000)) then
                   call mpi_sendrecv(sumts(1:1), 1, mpi_integer, i, icpuid, &
@@ -882,13 +886,13 @@ contains
                end if
                if ((iavc .ne. 10000) .and. (iavt .eq. 10000)) then
                   call mpi_sendrecv(direcexr1(iavc)%whatineed(1:direcexr(iavc)%muchineed(1)), direcexr(iavc)%muchineed(1), &
-                     & mpi_integer, direcexr(iavc)%procid, icpuid, rumts(1:1), 1, mpi_integer, i, i, mpi_comm_world, status, ierror)
+                     & gid_mpi, direcexr(iavc)%procid, icpuid, rumts(1:1), 1, mpi_integer, i, i, mpi_comm_world, status, ierror)
                end if
                if ((iavc .ne. 10000) .and. (iavt .ne. 10000)) then
                   call mpi_sendrecv(direcexr1(iavc)%whatineed(1:direcexr(iavc)%muchineed(1)), direcexr(iavc)%muchineed(1), &
-                     & mpi_integer, direcexr(iavc)%procid, icpuid, &
+                     & gid_mpi, direcexr(iavc)%procid, icpuid, &
                      & direcexs1(iavt)%whattheyneed(1:direcexs(iavt)%muchtheyneed(1)), direcexs(iavt)%muchtheyneed(1), &
-                     & mpi_integer, &
+                     & gid_mpi, &
                      & direcexs(iavt)%procid, direcexs(iavt)%procid, mpi_comm_world, status, ierror)
                end if
                !        end do !k

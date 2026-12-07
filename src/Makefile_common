@@ -2,7 +2,7 @@
 # Depend on objects: compilers may leave unchanged .mod timestamps untouched.
 # Run make clean when switching compilers/command-line flags or deleting .mod files.
 
-OBJECTS = checkpoint_mpi_io.o vtk_ghost_output.o mesh_local_cells.o mesh_local_nodes.o mesh_mpi_io.o declarations.o axisymmetric.o translate.o grid_t.o flow_operations.o memory.o io.o mpi_p.o der_r.o \
+OBJECTS = gid_kinds.o checkpoint_mpi_io.o vtk_ghost_output.o mesh_local_cells.o mesh_local_nodes.o mesh_mpi_io.o declarations.o axisymmetric.o ugrid_stream.o gmsh_reader.o translate.o grid_t.o flow_operations.o memory.o io.o mpi_p.o der_r.o \
     parameters.o communications.o riemann.o flux_p.o profile.o init_p.o parts.o bc_p.o matrix.o \
     grid_p.o basis.o gradients.o prestore.o reconstruct_p.o source.o implicit_fluxes.o \
     implicit_time.o time_p.o svd.o local_pt.o mood.o dg_functions.o main.o
@@ -57,13 +57,16 @@ source.o: declarations.o flow_operations.o grid_p.o grid_t.o local_pt.o riemann.
 svd.o: mpi_p.o
 time_p.o: bc_p.o communications.o declarations.o flow_operations.o flux_p.o grid_p.o grid_t.o \
     implicit_fluxes.o implicit_time.o init_p.o io.o local_pt.o mood.o reconstruct_p.o source.o
-translate.o: declarations.o
+translate.o: declarations.o ugrid_stream.o gmsh_reader.o
 
 clean:
 	rm -f $(OBJECTS) *.mod ucns3d_p
 
 mesh_local_nodes.o: declarations.o mesh_mpi_io.o mpi_p.o
 mesh_local_cells.o: mesh_local_nodes.o declarations.o mesh_mpi_io.o mpi_p.o
+
+# Global-ID kind (64-bit cell/vertex numbers); used by every module that handles global IDs.
+mesh_mpi_io.o mesh_local_cells.o mesh_local_nodes.o checkpoint_mpi_io.o vtk_ghost_output.o declarations.o: gid_kinds.o
 
 # Both volume and surface modules share this implementation.
 vtk_ghost_output.o: vtk_ghost_core.inc

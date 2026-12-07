@@ -3272,7 +3272,7 @@ contains
          ! Select the rank with the longest elapsed first RK stage.
          ! MAXLOC breaks equal-time ties by choosing the lowest MPI rank.
          timings_local(1:7) = [prace_t1, prace_t2, prace_t3, prace_t4, prace_t5, prace_t6, prace_t7]
-         timings_local(8) = pr_t8 - pr_t1
+         timings_local(8) = pr_t8 - pr_t1 + prace_reuse
          stage_rank_local = [timings_local(8), real(n)]
          call mpi_allreduce(stage_rank_local, stage_rank_max, 1, mpi_2double_precision, mpi_maxloc, mpi_comm_world, ierror)
          timing_rank = nint(stage_rank_max(2))
@@ -3589,6 +3589,7 @@ contains
          !$omp barrier
          !$omp master
          pr_t1 = mpi_wtime()
+         prace_reuse = 0.0
          !$omp end master
          !$omp barrier
 
@@ -3651,6 +3652,13 @@ contains
          !$omp barrier
          !$omp master
          recon_current = .false.
+         if (statistics .eq. 1) then
+            ! the exchange and reconstruction of this stage were done by the diagnostic: report their times here,
+            ! otherwise t_halo and t_recon would be measured from the start time of an earlier stage
+            prace_t2 = prace_dhalo
+            prace_reuse = prace_dhalo + prace_drecon
+            pr_t3 = mpi_wtime() - prace_drecon
+         end if
          !$omp end master
          !$omp barrier
       else
@@ -6622,9 +6630,34 @@ contains
 
       if ((it .eq. 0) .and. (initcond .eq. 95)) then
 
+         if (statistics .eq. 1) then
+            !$omp barrier
+            !$omp master
+            pr_d1 = mpi_wtime()
+            !$omp end master
+            !$omp barrier
+         end if
+
          call exchange_higher(n)
 
+         if (statistics .eq. 1) then
+            !$omp barrier
+            !$omp master
+            pr_d2 = mpi_wtime()
+            prace_dhalo = pr_d2 - pr_d1
+            !$omp end master
+            !$omp barrier
+         end if
+
          call arbitrary_order(n)
+
+         if (statistics .eq. 1) then
+            !$omp barrier
+            !$omp master
+            prace_drecon = mpi_wtime() - pr_d2
+            !$omp end master
+            !$omp barrier
+         end if
 
          if (tgv_reuse_recon) then
             !$omp barrier
@@ -6886,8 +6919,34 @@ contains
 
          if (initcond .eq. 95) then
 
+            if (statistics .eq. 1) then
+               !$omp barrier
+               !$omp master
+               pr_d1 = mpi_wtime()
+               !$omp end master
+               !$omp barrier
+            end if
+
             call exchange_higher(n)
+
+            if (statistics .eq. 1) then
+               !$omp barrier
+               !$omp master
+               pr_d2 = mpi_wtime()
+               prace_dhalo = pr_d2 - pr_d1
+               !$omp end master
+               !$omp barrier
+            end if
+
             call arbitrary_order(n)
+
+            if (statistics .eq. 1) then
+               !$omp barrier
+               !$omp master
+               prace_drecon = mpi_wtime() - pr_d2
+               !$omp end master
+               !$omp barrier
+            end if
 
             if (tgv_reuse_recon) then
                !$omp barrier

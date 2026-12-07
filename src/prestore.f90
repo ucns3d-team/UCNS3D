@@ -78,7 +78,7 @@ contains
       real :: curvature_gamma
       type(prestore_workspace) :: ws
       type(stencil_remote_lookup) :: remote_lookup
-      integer, allocatable, dimension(:, :) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :) :: ilox_ihexb !cpu that that each cell belongs to
       integer, allocatable, dimension(:, :) :: ilox_ihexn !internal index from where to take the values from communicated messages
@@ -237,7 +237,7 @@ contains
       real, dimension(1:8, 1:dimensiona) :: vext
       real, dimension(1:dims, 1:dims) :: ainvjt
       real, dimension(1:dimensiona) :: cords
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -818,7 +818,7 @@ contains
       real, dimension(1:8, 1:dimensiona) :: vext
       real, dimension(1:dims, 1:dims) :: ainvjt
       real, dimension(1:dimensiona) :: cords
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -1366,13 +1366,14 @@ contains
 !> this subroutine computes the indicator matrices for weno reconstructions
       implicit none
       integer, intent(in) :: n, iconsi
-      integer :: i, j, k, l, m, jx, jx2, imax, inum, ideg, inumo, eltype, elem_dec, inump, iconsidered
+      integer :: i, j, k, l, m, jx, imax, inum, ideg, inumo, eltype, elem_dec, inump, iconsidered
+      integer(gid) :: jx2
       real :: voltemp
       real, dimension(1:8, 1:dimensiona) :: vext, nodes_list
       real, dimension(1:6, 1:4, 1:dimensiona) :: elem_listd
       real, dimension(1:dimensiona, 1:numberofpoints) :: qpoints
       real, dimension(1:numberofpoints) :: wequa3d
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -1500,13 +1501,14 @@ contains
 !> this subroutine computes the indicator matrices for cweno reconstructions of the lower-order polynomials
       implicit none
       integer, intent(in) :: n, iconsi
-      integer :: i, j, k, l, m, jx, jx2, imax, inum, ideg, inumo, eltype, elem_dec, inump, iconsidered
+      integer :: i, j, k, l, m, jx, imax, inum, ideg, inumo, eltype, elem_dec, inump, iconsidered
+      integer(gid) :: jx2
       real :: voltemp
       real, dimension(1:8, 1:dimensiona) :: vext, nodes_list
       real, dimension(1:6, 1:4, 1:dimensiona) :: elem_listd
       real, dimension(1:dimensiona, 1:numberofpoints) :: qpoints
       real, dimension(1:numberofpoints) :: wequa3d
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -4094,7 +4096,7 @@ contains
       integer, intent(in) :: ixx, jxx, kxx, lxx1
       integer :: k
       real, dimension(1:number_of_dog) :: calintbasis
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages
@@ -4130,7 +4132,7 @@ contains
       real, dimension(1:number_of_dog) :: compbasel, s1
       real, dimension(1:8, 1:dimensiona) :: vext, nodes_list
       real, dimension(1:6, 1:4, 1:dimensiona) :: elem_listd
-      integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
+      integer(gid), allocatable, dimension(:, :), intent(inout) :: ilox_ihexg !global index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexl !local index of cells
       integer, allocatable, dimension(:, :), intent(inout) :: ilox_ihexb !cpu that that each cell belongs to
       !internal index from where to take the values from communicated messages

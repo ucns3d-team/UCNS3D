@@ -84,7 +84,8 @@ contains
       implicit none
       ! Remove coordinate roundoff at r=0 BEFORE constructing any cell metrics.
       ! This changes only the in-memory mesh; the user's mesh file is never edited.
-      integer :: i,j,id,slot,ierr,nc,count,global_count
+      integer :: i, j, slot, ierr, nc, count, global_count
+      integer(gid) :: id
       real :: bounds(4),global_bounds(4),coord(2),length,shift,maxshift,global_shift
       if(axisymmetric_enabled==0) return
       nc=xmpielrank(n)

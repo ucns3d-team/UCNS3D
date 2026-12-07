@@ -1,5 +1,6 @@
 module translate
    use declaration
+   use gmsh_reader, only: gmsh_to_native, is_gmsh_file
    implicit none
    integer, allocatable, dimension(:) :: interray
 
@@ -7,7 +8,7 @@ contains
 
    subroutine translate_mesh
 !> @brief
-!> subroutine for transforming fluent style msh file to native format
+!> translates grid.msh (Gmsh or ANSYS Fluent) or grid.ugrid to the native format when no GRID files are present
       implicit none
       logical :: heres, heref, hereu
       character(len=20) :: proc, ucns3dfile, fluentfile, ugridfile
@@ -26,7 +27,12 @@ contains
 
          if (heref) then
 
-            call drive(interray)
+            ! grid.msh is either a Gmsh file (it starts with $MeshFormat) or an ANSYS Fluent mesh
+            if (is_gmsh_file(fluentfile)) then
+               call gmsh_to_native(trim(fluentfile))
+            else
+               call drive(interray)
+            end if
 
          end if
 
@@ -1507,148 +1513,13 @@ contains
    end subroutine removebrac
 
    subroutine transugrid
+!> @brief
+!> translates grid.ugrid (any binary AFLR3 variant) and grid.mapbc to the native binary GRID files.
+!> the conversion is streamed in small blocks (see ugrid_stream.f90), so it needs a few MB of memory
+!> whatever the mesh size, and writes 8-byte IDs automatically above 2^31-1 cells or vertices.
+      use ugrid_stream, only: ugrid_to_native
       implicit none
-      integer :: i, j, k, l, ntg, i1, i2, i3, i4, i5, i6, i7, i8, ios, iox, ioy, imaxeu, imaxbu, imaxnu, icg, kx, nbound, dip
-      integer :: afnnodesg ! = number of nodes
-      integer :: afntface ! = number of boundary triangles
-      integer :: afnqface ! = number of boundary quads
-      integer :: afntet ! = number of volume tetra_4 elements
-      integer :: afnpyr ! = number of volume pyra_5 elements
-      integer :: afnprz ! = number of volume penta_6 elements
-      integer :: afnhex ! = number of volume hexa_8 elements
-      integer, allocatable, dimension(:) :: ibid, ibx, ibxx, ifacetag
-      integer, allocatable, dimension(:, :) :: if2nt, if2nq, ic2nt, ic2np, ic2nz, ic2nh
-      real, allocatable, dimension(:) :: x, y, z
-
-      open (180, file="grid.ugrid", form='unformatted', status='old', access='stream', convert="big_endian")
-      read (180) afnnodesg, afntface, afnqface, afntet, afnpyr, afnprz, afnhex
-      print *, afnnodesg, afntface, afnqface, afntet, afnpyr, afnprz, afnhex
-
-      allocate (x(afnnodesg), y(afnnodesg), z(afnnodesg))
-      allocate (if2nt(3, afntface), if2nq(4, afnqface), ifacetag(afntface + afnqface), ic2nt(4, afntet), ic2np(5, afnpyr), &
-         & ic2nz(6, afnprz), ic2nh(8, afnhex))
-
-      imaxeu = afntet + afnpyr + afnprz + afnhex
-      imaxbu = afntface + afnqface
-      imaxnu = afnnodesg
-
-      do i = 1, afnnodesg; read (180) x(i), y(i), z(i); end do
-
-      do i = 1, afntface; do j = 1, 3; read (180) if2nt(j, i); end do; end do
-      print *, "2"
-      do i = 1, afnqface; do j = 1, 4; read (180) if2nq(j, i); end do; end do
-      print *, "3"
-      do i = 1, afntface + afnqface; read (180) ifacetag(i); end do
-      print *, "4"
-      do i = 1, afntet; do j = 1, 4; read (180) ic2nt(j, i); end do; end do
-      print *, "5"
-      do i = 1, afnpyr; do j = 1, 5; read (180) ic2np(j, i); end do; end do
-      print *, "6"
-      do i = 1, afnprz; do j = 1, 6; read (180) ic2nz(j, i); end do; end do
-      print *, "7"
-      do i = 1, afnhex; do j = 1, 8; read (180) ic2nh(j, i); end do; end do
-      print *, "8"
-
-      close (180)
-      open (120, file="grid.mapbc", status='old', form='formatted')
-      read (120, *) nbound
-
-      allocate (ibid(nbound), ibx(nbound), ibxx(nbound))
-      do i = 1, nbound
-         read (120, *) ibid(i), ibx(i)
-      end do
-
-      do i = 1, nbound
-
-         select case (ibx(i))
-
-         case (5000, 5050) !farfield
-            ibxx(i) = 6
-         case (6662, 6661, 6663) !symmetry
-            ibxx(i) = 3
-         case (4000) !wall
-            ibxx(i) = 4
-         case (7031) !outflow
-            ibxx(i) = 2
-
-         case (5051) !static pressure (outlets)
-            ibxx(i) = 9
-
-         case (7036, 7100) !inflow
-            ibxx(i) = 1
-
-         case (6100) !periodicity
-            ibxx(i) = 5
-
-         end select
-
-      end do
-
-      !write nodes first
-      open (12, file="GRID.vrt", form='unformatted', action='write')
-      do i = 1, afnnodesg
-         write (12) i, x(i), y(i), z(i)
-!                          write(1200,"(5x,i8,2x,es21.14,2x,es21.14,2x,es21.14)")i,x(i),y(i),z(i)
-      end do
-      close (12)
-
-      !end nodes writing
-
-      !write elements now
-      kx = 0
-      open (11, file="GRID.cel", form='unformatted', action='write')
-
-      !tetra: 1 2 3 3 4 4 4 4
-      do i = 1, afntet
-         kx = kx + 1
-!                             write(150,"(9i10)")kx,ic2nt(1,i),ic2nt(2,i),ic2nt(3,i),ic2nt(3,i),ic2nt(4,i),ic2nt(4,i),ic2nt(4,i),ic2nt(4,i)
-         write (11) kx, ic2nt(1, i), ic2nt(2, i), ic2nt(3, i), ic2nt(3, i), ic2nt(4, i), ic2nt(4, i), ic2nt(4, i), ic2nt(4, i)
-
-      end do
-      !pyramid: 1 2 3 4 5 5 5 5
-
-      do i = 1, afnpyr
-         kx = kx + 1
-         !write(150,*)kx,ic2np(1,i),ic2np(2,i),ic2np(5,i),ic2np(4,i),ic2np(3,i),ic2np(3,i),ic2np(3,i),ic2np(3,i)
-!                                     write(150,"(9i10)")kx,ic2np(1,i),ic2np(4,i),ic2np(5,i),ic2np(2,i),ic2np(3,i),ic2np(3,i),ic2np(3,i),ic2np(3,i)
-         write (11) kx, ic2np(1, i), ic2np(4, i), ic2np(5, i), ic2np(2, i), ic2np(3, i), ic2np(3, i), ic2np(3, i), ic2np(3, i)
-      end do
-      !prism: 1 2 3 3 4 5 6 6
-
-      do i = 1, afnprz
-         kx = kx + 1
-         !write(11,"(9i10)")kx,ic2nz(1,i),ic2nz(2,i),ic2nz(3,i),ic2nz(3,i),ic2nz(4,i),ic2nz(5,i),ic2nz(6,i),ic2nz(6,i)
-         write (11) kx, ic2nz(1, i), ic2nz(2, i), ic2nz(3, i), ic2nz(3, i), ic2nz(4, i), ic2nz(5, i), ic2nz(6, i), ic2nz(6, i)
-      end do
-      !hexa: 1 2 3 4 5 6 7 8
-      do i = 1, afnhex
-         kx = kx + 1
-!                             write(150,"(9i10)")kx,ic2nh(1,i),ic2nh(2,i),ic2nh(3,i),ic2nh(4,i),ic2nh(5,i),ic2nh(6,i),ic2nh(7,i),ic2nh(8,i)
-         write (11) kx, ic2nh(1, i), ic2nh(2, i), ic2nh(3, i), ic2nh(4, i), ic2nh(5, i), ic2nh(6, i), ic2nh(7, i), ic2nh(8, i)
-      end do
-      close (11)
-      !end writing elements
-
-      !now write the boundary file
-      open (10, file="GRID.bnd", form='unformatted', action='write')
-      kx = 0
-      !triangle: 1 2 3 3
-      do i = 1, afntface
-         kx = kx + 1
-!                             write(1000,"(6i12)")kx,if2nt(1,i),if2nt(2,i),if2nt(3,i),if2nt(3,i),ibxx(ifacetag(kx))
-         write (10) kx, if2nt(1, i), if2nt(2, i), if2nt(3, i), if2nt(3, i), ibxx(ifacetag(kx))
-      end do
-      !quad: 1 2 3 4
-      do i = 1, afnqface
-         kx = kx + 1
-!                             write(1000,"(6i12)")kx,if2nq(1,i),if2nq(2,i),if2nq(3,i),if2nq(4,i),ibxx(ifacetag(kx))
-         write (10) kx, if2nq(1, i), if2nq(2, i), if2nq(3, i), if2nq(4, i), ibxx(ifacetag(kx))
-      end do
-
-      close (10)
-
-      deallocate (ibid, ibx, ibxx, x, y, z, if2nt, if2nq, ifacetag, ic2nt, ic2np, ic2nz, ic2nh)
-
+      call ugrid_to_native('grid.ugrid', 'grid.mapbc')
    end subroutine
 
 end module translate

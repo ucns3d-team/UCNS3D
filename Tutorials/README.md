@@ -87,7 +87,7 @@ This writes `GRID.cel`, `GRID.vrt` and `GRID.bnd`. The boundary condition of eac
 | `periodic` | 5 | Periodic |
 | `farfield` | 6 | Pressure far field (characteristic) |
 
-UCNS3D can also read an ANSYS Fluent `grid.msh` directly; it does not read Gmsh files, which is why the converter is needed.
+Solver versions that include the Gmsh reader (see `docs/BIGMESH.md` in the UCNS3D repository) can skip this step: put the Gmsh file in the run folder as `grid.msh` and the solver converts it itself, with the same naming rules. The tutorials were run with the converter above. UCNS3D can also read an ANSYS Fluent `grid.msh` directly.
 
 **3. Write `UCNS3D.DAT`.** The file is read by line number, so change values but never add or remove lines. Each tutorial lists the lines that matter; the full reference is `docs/inputs.md` in the UCNS3D repository.
 

@@ -1,170 +1,65 @@
-PROGRAM UGRID_TRANSLATE
-IMPLICIT NONE
-	INTEGER::I,J,K,L,N,I1,I2,I3,I4,I5,I6,I7,I8,IOS,IOX,IOY,IMAXE,IMAXB,IMAXN,ICG,KX,NBOUND,DIP
-	INTEGER::afnnodesg ! = number of nodes
-        INTEGER::afntface  ! = number of boundary triangles
-        INTEGER::afnqface  ! = number of boundary quads
-        INTEGER::afntet    ! = number of volume TETRA_4 elements
-        INTEGER::afnpyr    ! = number of volume PYRA_5 elements
-        INTEGER::afnprz    ! = number of volume PENTA_6 elements
-        INTEGER::afnhex    ! = number of volume HEXA_8 elements
-        INTEGER,ALLOCATABLE,DIMENSION(:)::IBID,IBX,IBXX,ifacetag
-	INTEGER,ALLOCATABLE,DIMENSION(:,:)::if2nt,if2nq,ic2nt,ic2np,ic2nz,ic2nh
-	real,allocatable,dimension(:)::x,y,z  
-                          
-                          
-                          
-OPEN(180,FILE="grid.ugrid",FORM='UNFORMATTED',STATUS='OLD',ACCESS='STREAM',CONVERT="BIG_ENDIAN")
-read(180)afnnodesg,afntface,afnqface, afntet, afnpyr, afnprz, afnhex
-print*,afnnodesg,afntface, afnqface, afntet, afnpyr, afnprz, afnhex
+program ugrid_translate
+!> AFLR3 binary UGRID -> native UCNS3D GRID.cel / GRID.vrt / GRID.bnd (binary).
+!>
+!> build (from this folder):
+!>    gfortran -O2 ../../src/ugrid_stream.f90 UGRID2NAT.f90 -o ugrid2nat
+!>    ifort    -O2 ../../src/ugrid_stream.f90 UGRID2NAT.f90 -o ugrid2nat
+!> no -r8 / -i4 option is needed.
+!>
+!> run:
+!>    ./ugrid2nat                        reads grid.ugrid and grid.mapbc
+!>    ./ugrid2nat mesh.lb8.ugrid         reads mesh.mapbc if it exists, otherwise grid.mapbc
+!>    ./ugrid2nat mesh.b8.ugrid my.mapbc
+!>    ./ugrid2nat ... --ids 8            force 8-byte IDs in the native files (automatic above 2^31-1)
+!>
+!> byte order, integer width and real width of the UGRID file are detected automatically.
+!> the mesh is converted in small blocks, so memory use does not grow with the mesh size.
+   use ugrid_stream, only: ugrid_to_native
+   implicit none
+   character(len=1024) :: arg, ugrid_file, mapbc_file
+   integer :: i, nargs, id_bytes, positional, ios, dot
+   logical :: there
 
-allocate(x(afnnodesg),y(afnnodesg),z(afnnodesg))
-allocate(if2nt(3,afntface),if2nq(4,afnqface),ifacetag(afntface+afnqface),ic2nt(4,afntet),ic2np(5,afnpyr),ic2nz(6,afnprz),ic2nh(8,afnhex))
+   ugrid_file = 'grid.ugrid'
+   mapbc_file = ''
+   id_bytes = 0
+   positional = 0
+   nargs = command_argument_count()
+   i = 1
+   do while (i <= nargs)
+      call get_command_argument(i, arg)
+      if (arg == '--ids') then
+         i = i + 1
+         call get_command_argument(i, arg)
+         read (arg, *, iostat=ios) id_bytes
+         if (ios /= 0 .or. (id_bytes /= 4 .and. id_bytes /= 8)) stop 'usage: ugrid2nat [file.ugrid] [file.mapbc] [--ids 4|8]'
+      else if (arg == '-h' .or. arg == '--help') then
+         print '(a)', 'usage: ugrid2nat [file.ugrid] [file.mapbc] [--ids 4|8]'
+         stop
+      else
+         positional = positional + 1
+         if (positional == 1) ugrid_file = arg
+         if (positional == 2) mapbc_file = arg
+      end if
+      i = i + 1
+   end do
 
-imaxe=afntet+afnpyr+afnprz+afnhex
-imaxb=afntface+afnqface
-imaxn=afnnodesg
+   if (mapbc_file == '') then
+      ! mesh.b8.ugrid -> mesh.mapbc ; fall back to grid.mapbc
+      mapbc_file = ugrid_file
+      dot = index(mapbc_file, '.ugrid', back=.true.)
+      if (dot > 0) mapbc_file = mapbc_file(1:dot - 1)
+      dot = index(mapbc_file, '.', back=.true.)
+      if (dot > 0) then
+         select case (trim(mapbc_file(dot + 1:)))
+         case ('b8', 'lb8', 'b8l', 'lb8l', 'b4', 'lb4', 'b4l', 'lb4l')
+            mapbc_file = mapbc_file(1:dot - 1)
+         end select
+      end if
+      mapbc_file = trim(mapbc_file)//'.mapbc'
+      inquire (file=mapbc_file, exist=there)
+      if (.not. there) mapbc_file = 'grid.mapbc'
+   end if
 
-			 do i=1,afnnodesg;read(180)x(i),y(i),z(i);end do
-
-
-			 do i=1,afntface;do j=1,3;read(180)if2nt(j,i); end do;end do
-print*,"2"
-			 do i=1,afnqface;do j=1,4;read(180)if2nq(j,i); end do;end do
-print*,"3"
-			 do i=1,afntface+afnqface;read(180)ifacetag(i);end do
-print*,"4"
-			 do i=1,afntet; do j=1,4; read(180)ic2nt(j,i);end do; end do
-print*,"5"
-			 do i=1,afnpyr; do j=1,5; read(180)ic2np(j,i);end do; end do
-print*,"6"
-			 do i=1,afnprz; do j=1,6; read(180)ic2nz(j,i);end do; end do
-print*,"7"
-			 do i=1,afnhex; do j=1,8; read(180)ic2nh(j,i);end do; end do
-print*,"8"
-
-close(180)
-OPEN(120,FILE="grid.mapbc",STATUS='OLD',FORM='FORMATTED')
-READ (120,*) NBOUND
-
-ALLOCATE (IBID(NBOUND),IBX(NBOUND),IBXX(NBOUND))
-DO I=1,NBOUND
-  READ(120,*)IBID(I),IBX(I)
-END DO
-
-
-
-
-DO I=1,NBOUND
-
-	select case(ibx(i))
-	
-	case (5000,5050)	!farfield
-	IBXX(i)=6
-	case(6662)	!symmetry	
-	IBXX(i)=3
-	case(4000)	!wall
-	IBXX(i)=4
-	case(7031)	!outflow
-	IBXX(i)=2
-	
-	case(7036)	!inflow
-	IBXX(i)=1
-	
-	case(6100)	!periodicity
-	IBXX(i)=5
-	
-	end select
-	
-end do
-
-	    
-	    
-	    
-	    
-	    
-			
-			
-			  !write nodes first
-			  OPEN(12,FILE="GRID.vrt",FORM='unformatted',ACTION='WRITE') 
-			 do i=1,afnnodesg
-			write(12)i,x(i),y(i),z(i)
-			! write(12,"(5X,I8,2X,ES21.14,2X,ES21.14,2X,ES21.14)")i,x(i),y(i),z(i)
-			 end do
-			 close(12)
-			 
-			 !end nodes writing
-			 
-			 
-			 !write elements now
-			 kx=0
-			 OPEN(11,FILE="GRID.cel",FORM='unformatted',ACTION='WRITE')
-			 
-			 !tetra: 1 2 3 3 4 4 4 4
-			 do i=1,afntet
-			    kx=kx+1
-			    !write(11,"(9I10)")kx,ic2nt(1,i),ic2nt(2,i),ic2nt(3,i),ic2nt(3,i),ic2nt(4,i),ic2nt(4,i),ic2nt(4,i),ic2nt(4,i)
-				write(11)kx,ic2nt(1,i),ic2nt(2,i),ic2nt(3,i),ic2nt(3,i),ic2nt(4,i),ic2nt(4,i),ic2nt(4,i),ic2nt(4,i)
-
-			 end do
-			 !pyramid: 1 2 3 4 5 5 5 5
-			 
-			 
-			 do i=1,afnpyr
-			    kx=kx+1
-! 			    write(150,*)kx,ic2np(1,i),ic2np(2,i),ic2np(5,i),ic2np(4,i),ic2np(3,i),ic2np(3,i),ic2np(3,i),ic2np(3,i)
-			    	!write(11,"(9I10)")kx,ic2np(1,i),ic2np(4,i),ic2np(5,i),ic2np(2,i),ic2np(3,i),ic2np(3,i),ic2np(3,i),ic2np(3,i)
-				write(11)kx,ic2np(1,i),ic2np(4,i),ic2np(5,i),ic2np(2,i),ic2np(3,i),ic2np(3,i),ic2np(3,i),ic2np(3,i)
-			 end do
-			 !prism: 1 2 3 3 4 5 6 6
-			 
-			 
-			 
-			 
-			 
-			 do i=1,afnprz
-			    kx=kx+1
- 			    !write(11,"(9I10)")kx,ic2nz(1,i),ic2nz(2,i),ic2nz(3,i),ic2nz(3,i),ic2nz(4,i),ic2nz(5,i),ic2nz(6,i),ic2nz(6,i)
-				write(11)kx,ic2nz(1,i),ic2nz(2,i),ic2nz(3,i),ic2nz(3,i),ic2nz(4,i),ic2nz(5,i),ic2nz(6,i),ic2nz(6,i)
-			 end do
-			 !hexa: 1 2 3 4 5 6 7 8
-			  do i=1,afnhex
-			    kx=kx+1
-			    !write(11,"(9I10)")kx,ic2nh(1,i),ic2nh(2,i),ic2nh(3,i),ic2nh(4,i),ic2nh(5,i),ic2nh(6,i),ic2nh(7,i),ic2nh(8,i)
-				write(11)kx,ic2nh(1,i),ic2nh(2,i),ic2nh(3,i),ic2nh(4,i),ic2nh(5,i),ic2nh(6,i),ic2nh(7,i),ic2nh(8,i)
-			 end do
-			 close(11)
-			 !end writing elements
-			 
-			 !now write the boundary file
-			 OPEN(10,FILE="GRID.bnd",FORM='unformatted',ACTION='WRITE')
-			 kx=0
-			 !triangle: 1 2 3 3
-			  do i=1,afntface
-			    kx=kx+1
-			    !write(10,"(6I12)")kx,if2nt(1,i),if2nt(2,i),if2nt(3,i),if2nt(3,i),ibxx(ifacetag(kx))
-			   write(10)kx,if2nt(1,i),if2nt(2,i),if2nt(3,i),if2nt(3,i),ibxx(ifacetag(kx))
-			 end do
-			 !quad: 1 2 3 4
-			  do i=1,afnqface
-			    kx=kx+1
-			    !write(10,"(6I12)")kx,if2nq(1,i),if2nq(2,i),if2nq(3,i),if2nq(4,i),ibxx(ifacetag(kx))
-				write(10)kx,if2nq(1,i),if2nq(2,i),if2nq(3,i),if2nq(4,i),ibxx(ifacetag(kx))
-			 end do
-			 
-
-
-END PROGRAM
-
-
-
-
-
-
-
-
-
-
-
-
-
+   call ugrid_to_native(trim(ugrid_file), trim(mapbc_file), id_bytes)
+end program ugrid_translate

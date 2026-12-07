@@ -3449,11 +3449,40 @@ contains
 
    end subroutine checkres
 
+   subroutine check_big_mesh_support(n)
+!> @brief
+!> meshes whose global cell or vertex IDs do not fit a default (32-bit) integer are only supported
+!> by the distributed mesh path and the partitioned output; every other path keeps global-size
+!> arrays or 32-bit global indices and is refused here, before any of that code can run.
+!> the same restrictions apply when UCNS3D_GID_TEST_SHIFT is set, so that a small mesh
+!> exercises exactly the code a very big mesh would use.
+      implicit none
+      integer, intent(in) :: n
+      big_mesh_ids = imaxe > int(huge(0), gid) .or. imaxn > int(huge(0), gid) .or. mesh_id_shift /= 0_gid
+      if (.not. big_mesh_ids) return
+      if (.not. mesh_enabled) call mesh_fail( &
+         'meshes beyond 2^31-1 cells or vertices need binary GRID files and the ParMETIS partitioner (code 6)')
+      if (iperiodicity == 1) call mesh_fail( &
+         'meshes beyond 2^31-1 cells or vertices are not supported with periodic boundaries')
+      if (tecplot /= 6) call mesh_fail( &
+         'meshes beyond 2^31-1 cells or vertices need the partitioned output (output format 6)')
+      if (dimensiona == 2 .and. (imaxe > int(huge(0) / 256, gid) .or. averaging == 1)) &
+         call mesh_fail( &
+         'the 2D checkpoint files use 32-bit offsets: this 2D mesh is too big, or averaging is not supported with it')
+      if (n == 0) then
+         open (63, file='history.txt', form='formatted', action='write', position='append')
+         write (63, '(a,i0,a,i0,a,i0)') ' 64-bit global IDs active: cells ', imaxe, ', vertices ', imaxn, &
+            ', test shift ', mesh_id_shift
+         close (63)
+      end if
+   end subroutine check_big_mesh_support
+
    subroutine open_arbitrary(n, imaxe, imaxn, imaxb)
 !> @brief
 !> this subroutine opens the grid files and establishes the number of cells, nodes, boundary conditions
       implicit none
-      integer, intent(inout) :: imaxe, imaxn, imaxb
+      integer(gid), intent(inout) :: imaxe, imaxn
+      integer, intent(inout) :: imaxb
       integer :: i, j, k, ios, iox, ioz, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, ioy
       real :: ix1, ix2, ix3
       character(len=12) :: proc, vrtfile, celfile, bndfile
@@ -3651,8 +3680,10 @@ contains
       implicit none
       integer, intent(in) :: rank
       real, intent(in) :: scale
-      integer :: i, j, k, nn, shape, faces, nodes(8), needed, id, remote, count_remote
-      integer, allocatable :: ids(:), ptr(:), cells(:)
+      integer :: i, j, k, nn, shape, faces, needed, remote, count_remote
+      integer(gid) :: nodes(8), id
+      integer, allocatable :: ptr(:)
+      integer(gid), allocatable :: ids(:), cells(:)
       real, allocatable :: xyz(:, :)
       real :: lo(3), hi(3), glo(3), ghi(3), started, elapsed, slowest
       started = MPI_Wtime()
@@ -3679,7 +3710,7 @@ contains
          do j = 1, nn
             id = nodes(j)
             if (dinoder(id)%itor == 0) needed = needed + 1
-            dinoder(id)%itor = id
+            dinoder(id)%itor = int(id)
          end do
       end do
       allocate(ids(needed)); k = 0
@@ -3717,7 +3748,7 @@ contains
             do j = ptr(i), ptr(i + 1) - 1
                if (xmpie(cells(j)) == rank) cycle
                remote = remote + 1
-               dinoder2(id)%xneib(remote) = cells(j)
+               dinoder2(id)%xneib(remote) = int(cells(j))
             end do
          end do
       end if
@@ -3738,7 +3769,7 @@ contains
    subroutine read_input_period_mpi(scale)
       implicit none
       real, intent(in) :: scale
-      integer, allocatable :: ids(:)
+      integer(gid), allocatable :: ids(:)
       real, allocatable :: xyz(:, :)
       integer :: i, k, needed
       needed = 0
@@ -3764,7 +3795,8 @@ contains
       type(anode_ne), allocatable, dimension(:), intent(inout) :: dinoder
       type(anode_number), allocatable, dimension(:, :), intent(inout) :: dinode
       integer, allocatable, dimension(:, :, :), intent(inout) :: xmpinnumber
-      integer, intent(in) :: n, imaxn, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxn, imaxe
       integer, allocatable, dimension(:), intent(in) :: xmpie, xmpin
       integer, allocatable, dimension(:), intent(in) :: xmpielrank, xmpinrank
       integer, intent(inout) :: imaxb
@@ -4195,7 +4227,8 @@ contains
 !> this subroutine reads all the periodic data from the grid files
       type(anode_number), allocatable, dimension(:, :), intent(inout) :: dinode
       integer, allocatable, dimension(:, :, :), intent(inout) :: xmpinnumber
-      integer, intent(in) :: n, imaxn, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxn, imaxe
       integer, allocatable, dimension(:), intent(in) :: xmpie, xmpin
       integer, allocatable, dimension(:), intent(in) :: xmpielrank, xmpinrank
       integer, intent(inout) :: imaxb
@@ -4691,7 +4724,8 @@ contains
       implicit none
 
       integer, allocatable, dimension(:), intent(in) :: xmpielrank !,xmpinrank
-      integer, intent(in) :: n, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxe
       integer :: countwall, kmaxe, countwallglobal, i, l, icpu, doyouhavewall, howmanyhavewall, counterall, j
       integer :: counterall2, wall1, wall2, wall3, wall4, wall5, wall6, ioy, wl1, wl2, wl3, wl4, k
       real, allocatable, dimension(:, :) :: wallelemarraycord, wallelemarraycordglobal
@@ -4841,7 +4875,8 @@ contains
       implicit none
 
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer, intent(in) :: n, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxe
 
 !-----------------------------
 ! basic integers
@@ -5354,7 +5389,8 @@ contains
 
       implicit none
       integer, allocatable, dimension(:), intent(in) :: xmpielrank !,xmpinrank
-      integer, intent(in) :: n, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxe
       integer :: countwall, kmaxe, countwallglobal, i, l, icpu, doyouhavewall, howmanyhavewall, counterall, j
       integer :: counterall2, wall1, wall2, wall3, wall4, wall5, wall6, ioy, wl1, wl2, wl3, wl4, k
       real, allocatable, dimension(:, :) :: wallelemarraycord, wallelemarraycordglobal
@@ -11912,7 +11948,7 @@ contains
             end if
          end if
       end if
-      call checkpoint_begin(cp, filename, xgo(1:xmpielrank(n)), width, int(imaxe,selected_int_kind(18)), &
+      call checkpoint_begin(cp, filename, mesh_file_id(xgo(1:xmpielrank(n))), width, int(imaxe,selected_int_kind(18)), &
          header_bytes, .not. reading)
       if (.not. averaged) then
          iter = it
@@ -12450,7 +12486,8 @@ contains
       integer :: i, j, k, temp_cord, kloop, varg_max, kmaxn_p
       integer, dimension(4) :: tempwnode
       integer, allocatable, dimension(:) :: wnode_new, wnode_flag_g
-      integer :: kw, gid
+      integer :: kw
+      integer(gid) :: node_gid
       kmaxn_p = xmpiall_v(n)
       temp_cord = 3
 
@@ -12485,7 +12522,7 @@ contains
             wnode_new(ielem_nodes_faces_v(wall_l(i, 2), j, wall_l(i, 1)) + 1) = 1
          end do
       end do
-      call mpi_allreduce(wnode_new, wnode_flag_g, imaxn, mpi_integer, mpi_max, mpi_comm_world, ierror)
+      call mpi_allreduce(wnode_new, wnode_flag_g, int(imaxn), mpi_integer, mpi_max, mpi_comm_world, ierror)
       kw = 0
       do i = 1, imaxn
          if (wnode_flag_g(i) .gt. 0) then
@@ -12577,11 +12614,11 @@ contains
 
       kw = 0
       do i = 1, kmaxn_p
-         gid = my_nodesg(i)
-         if (wnode_new(gid) .ge. 0) then
+         node_gid = my_nodesg(i)
+         if (wnode_new(node_gid) .ge. 0) then
             kw = kw + 1
             wall_my_nodesl(kw) = my_nodesl(i)
-            wdispart4(kw) = wnode_new(gid) * (temp_cord)
+            wdispart4(kw) = wnode_new(node_gid) * (temp_cord)
          end if
       end do
       deallocate (wnode_new)
@@ -12836,7 +12873,8 @@ contains
       implicit none
       integer, intent(in) :: n
       integer :: i, j, k, kmaxe, kmaxn_p, temp_cord, varg_max, iloop, kloop, zloop, kloopf, temp_loop, kn, kkd
-      integer, allocatable :: surface_ids(:), surface_shapes(:), surface_counts(:), surface_nodes(:, :)
+      integer, allocatable :: surface_shapes(:), surface_counts(:)
+      integer(gid), allocatable :: surface_ids(:), surface_nodes(:, :)
       integer :: cell, face
       kmaxe = xmpielrank(n)
 
@@ -14996,7 +15034,7 @@ contains
 
       if (dg .eq. 1) then
          do i = 1, kmaxe
-            dispt(i) = (xgo(i) - 1) * ((nof_variables + turbulenceequations + passivescalar) * (idegfree + 1))
+            dispt(i) = int((mesh_file_id(xgo(i)) - 1) * ((nof_variables + turbulenceequations + passivescalar) * (idegfree + 1)))
          end do
 
          n_end = (nof_variables + turbulenceequations + passivescalar) * (idegfree + 1)
@@ -15004,7 +15042,7 @@ contains
       else
 
          do i = 1, kmaxe
-            dispt(i) = (xgo(i) - 1) * (nof_variables + turbulenceequations + passivescalar)
+            dispt(i) = int((mesh_file_id(xgo(i)) - 1) * (nof_variables + turbulenceequations + passivescalar))
          end do
 
          n_end = nof_variables + turbulenceequations + passivescalar
@@ -15182,14 +15220,14 @@ contains
 
       if (dg .eq. 1) then
          do i = 1, kmaxe
-            dispt(i) = (xgo(i) - 1) * ((nof_variables + turbulenceequations + passivescalar) * (idegfree + 1))
+            dispt(i) = int((mesh_file_id(xgo(i)) - 1) * ((nof_variables + turbulenceequations + passivescalar) * (idegfree + 1)))
          end do
          n_end = (nof_variables + turbulenceequations + passivescalar) * (idegfree + 1)
 
       else
 
          do i = 1, kmaxe
-            dispt(i) = (xgo(i) - 1) * (nof_variables + prev_turbequation + passivescalar)
+            dispt(i) = int((mesh_file_id(xgo(i)) - 1) * (nof_variables + prev_turbequation + passivescalar))
          end do
 
          n_end = nof_variables + prev_turbequation + lamps
@@ -15320,7 +15358,7 @@ contains
             disp_in_file = 0
             allocate (dispt(kmaxe), array2(kmaxe * (nof_variables + prev_turbequation + passivescalar + 6 + passivescalar)))
             do i = 1, kmaxe
-               dispt(i) = (xgo(i) - 1) * (nof_variables + prev_turbequation + passivescalar + 6 + passivescalar)
+               dispt(i) = int((mesh_file_id(xgo(i)) - 1) * (nof_variables + prev_turbequation + passivescalar + 6 + passivescalar))
             end do
 
             restfile = 'RESTARTAV.dat'
@@ -18787,7 +18825,7 @@ contains
       implicit none
       integer :: ndlc_count1, ndlc_count2, indexgt
       integer :: kmaxe, nd_lc_nodes, i, j, k, l, m, countfnodes, indfc
-      integer, allocatable, dimension(:) :: ndlc_array1
+      integer(gid), allocatable, dimension(:) :: ndlc_array1 ! global vertex IDs of the local vertices
       integer, allocatable, dimension(:) :: list_nin, list_nout
 
       kmaxe = xmpielrank(n)
@@ -18814,7 +18852,7 @@ contains
          end if
       end do
 
-      call mpi_allreduce(list_nin, list_nout, imaxn, mpi_integer, mpi_max, mpi_comm_world, ierror)
+      call mpi_allreduce(list_nin, list_nout, int(imaxn), mpi_integer, mpi_max, mpi_comm_world, ierror)
 
 !find only the uniques first
       countfnodes = 0
@@ -19077,6 +19115,8 @@ contains
       real :: mp_pinfl, gammal
       character(len=20) :: proc, restfile, proc3
       real, allocatable, dimension(:) :: igint, tgint
+      ! rank 0 assembles a global-size array here: not available with 64-bit global IDs
+      if (big_mesh_ids) return
       kmaxe = xmpielrank(n)
       igfs = t
 
@@ -19172,6 +19212,8 @@ contains
       integer :: i, k, kmaxe, j, jk, icpuid, nvar, imaxp, dumg, duml, jj
       character(len=20) :: proc, restfile, proc3
       real, allocatable, dimension(:) :: igint, tgint
+      ! rank 0 assembles a global-size array here: not available with 64-bit global IDs
+      if (big_mesh_ids) return
       kmaxe = xmpielrank(n)
 
       restfile = "CORD.dat"

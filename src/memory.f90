@@ -284,7 +284,7 @@ contains
 !> this subroutine allocates memory for the shapes
       implicit none
       integer, allocatable, dimension(:), intent(inout) :: ieshape
-      integer, intent(inout) :: imaxe
+      integer(gid), intent(inout) :: imaxe
       if (mesh_enabled) then
          allocate(ieshape(size(mesh_cells, 2)), nodes_offset(0), nodes_offset2(0))
       else
@@ -309,7 +309,7 @@ contains
 !> this subroutine deallocates memory for the shapes
       implicit none
       integer, allocatable, dimension(:), intent(inout) :: ieshape
-      integer, intent(inout) :: imaxe
+      integer(gid), intent(inout) :: imaxe
       deallocate (ieshape, nodes_offset, nodes_offset2)
    end subroutine shdeallocation
 
@@ -321,7 +321,8 @@ contains
 !> this subroutine allocates memory for the elements
       integer, allocatable, dimension(:), intent(in) :: ieshape
       integer, intent(in) :: n
-      integer, intent(in) :: imaxe, itestcase, imaxb
+      integer, intent(in) :: itestcase, imaxb
+      integer(gid), intent(in) :: imaxe
       integer, allocatable, dimension(:), intent(in) :: xmpie
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
       integer :: i, j, k, lm, iex, kmaxe, kk
@@ -505,7 +506,7 @@ contains
       integer :: i, j, k, lm, iex, kmaxn, kk
       type(anode_number), allocatable, dimension(:, :), intent(inout) :: dinode
       type(anode_ne), allocatable, dimension(:), intent(inout) :: dinoden
-      integer, intent(in) :: imaxn
+      integer(gid), intent(in) :: imaxn
 
 !          allocate (inoden(n:n,imaxn))
 !                    inoden(:,:)%itor=0
@@ -522,7 +523,7 @@ contains
       integer :: i, j, k, lm, iex, kmaxn, kk
       type(anode_number), allocatable, dimension(:, :), intent(inout) :: dinode
       type(anode_ne), allocatable, dimension(:), intent(inout) :: dinoden
-      integer, intent(in) :: imaxn
+      integer(gid), intent(in) :: imaxn
       deallocate (dinode)
 !         deallocate (inoden)
    end subroutine nodedeallocation
@@ -537,7 +538,8 @@ contains
       integer, allocatable, dimension(:), intent(inout) :: xmpin
       integer, allocatable, dimension(:), intent(inout) :: xmpielrank
       integer, allocatable, dimension(:), intent(inout) :: xmpinrank
-      integer, intent(inout) :: nproc, imaxe, imaxn
+      integer, intent(inout) :: nproc
+      integer(gid), intent(inout) :: imaxe, imaxn
 
       ! read_ucns3d uses -3 for nonperiodic input; only 1 denotes periodicity.
       if (mesh_enabled .and. iperiodicity /= 1) then
@@ -830,7 +832,8 @@ contains
       !> @brief
 !> this subroutine allocates memory for stencils
       implicit none
-      integer, allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencil, ilocalstencilper
+      integer(gid), allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencil
+      integer, allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencilper
       integer, intent(in) :: numneighbours
       integer, intent(in) :: n
       integer, allocatable, dimension(:), intent(in) :: xmpielrank

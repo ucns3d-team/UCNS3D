@@ -1,5 +1,6 @@
 ! Shared implementation; each module instance owns independent flat buffers.
    use mpi
+   use gid_kinds, only: gid, gid_mpi
    use iso_fortran_env, only: int8, int32, int64, real64
    implicit none
    private
@@ -51,10 +52,12 @@ contains
    end subroutine
 
    ! Sort integer pairs lexicographically. Used only when building the map.
+   ! Topology records carry global cell/point IDs, so they use the global-ID kind.
    recursive subroutine sort_pairs(a, first, last)
-      integer, intent(inout) :: a(:, :)
+      integer(gid), intent(inout) :: a(:, :)
       integer, intent(in) :: first, last
-      integer :: i, j, pivot(2), tmp(2)
+      integer :: i, j
+      integer(gid) :: pivot(2), tmp(2)
       if (first >= last) return
       pivot = a(:, first + (last - first) / 2)
       i = first; j = last
@@ -75,12 +78,12 @@ contains
    end subroutine
 
    logical function pair_less(a, b)
-      integer, intent(in) :: a(2), b(2)
+      integer(gid), intent(in) :: a(2), b(2)
       pair_less = a(1) < b(1) .or. (a(1) == b(1) .and. a(2) < b(2))
    end function
 
    integer function find_id(ids, id) result(slot)
-      integer, intent(in) :: ids(:), id
+      integer(gid), intent(in) :: ids(:), id
       integer :: low, high, middle
       low = 1; high = size(ids); slot = 0
       do while (low <= high)
@@ -97,8 +100,9 @@ contains
    end function
 
    subroutine exchange_records(width, outgoing, incoming, sc, rc, sd, rd)
-      integer, intent(in) :: width, outgoing(:, :), sc(:), rc(:), sd(:), rd(:)
-      integer, intent(out) :: incoming(:, :)
+      integer, intent(in) :: width, sc(:), rc(:), sd(:), rd(:)
+      integer(gid), intent(in) :: outgoing(:, :)
+      integer(gid), intent(out) :: incoming(:, :)
       integer :: ierr, p
       do p = 1, rank_count
          payload_sc(p) = count32(int(width, int64) * sc(p))
@@ -106,19 +110,23 @@ contains
          payload_sd(p) = count32(int(width, int64) * sd(p))
          payload_rd(p) = count32(int(width, int64) * rd(p))
       end do
-      call MPI_Alltoallv(outgoing, payload_sc, payload_sd, MPI_INTEGER, incoming, payload_rc, payload_rd, &
-         MPI_INTEGER, output_comm, ierr)
+      call MPI_Alltoallv(outgoing, payload_sc, payload_sd, gid_mpi, incoming, payload_rc, payload_rd, &
+         gid_mpi, output_comm, ierr)
       call checked(ierr, 'exchanging topology records')
    end subroutine
 
    subroutine vtk_ghost_initialize(global_cells, shapes, nnodes, cell_nodes, global_points, xyz, max_fields, comm)
-      integer, intent(in) :: global_cells(:), shapes(:), nnodes(:), cell_nodes(:, :), global_points(:)
+      ! global_cells/global_points: global IDs. cell_nodes: local point indices
+      ! (stored by the solver in a global-ID-kind array).
+      integer(gid), intent(in) :: global_cells(:), cell_nodes(:, :), global_points(:)
+      integer, intent(in) :: shapes(:), nnodes(:)
       real(real64), intent(in) :: xyz(:, :)
       integer, intent(in) :: max_fields, comm
       integer, allocatable :: sc(:), rc(:), sd(:), rd(:), cursor(:), degree(:), ptr(:), incident(:)
-      integer, allocatable :: used_ids(:), used_local(:), pairs(:, :), registrations(:, :), received(:, :)
-      integer, allocatable :: replies(:, :), shared(:, :), local_owner(:), send_pairs(:, :), vertex_map(:)
-      integer, allocatable :: metadata(:, :), remote_metadata(:, :), all_ids(:), vtk_types(:)
+      integer, allocatable :: used_local(:), local_owner(:), vertex_map(:), vtk_types(:)
+      integer(gid), allocatable :: used_ids(:), pairs(:, :), registrations(:, :), received(:, :)
+      integer(gid), allocatable :: replies(:, :), shared(:, :), send_pairs(:, :)
+      integer(gid), allocatable :: metadata(:, :), remote_metadata(:, :), all_ids(:)
       integer :: i, j, k, p, first, last, owner, idx, nused, ns, nr, unique_count, nsend, nconn, ierr
       integer :: nlocal_points, dest, cell, slot, total_cells, raw_count
       integer(int64) :: wide
@@ -126,7 +134,7 @@ contains
       output_comm = comm
       call MPI_Comm_rank(comm, rank_id, ierr); call checked(ierr, 'reading rank')
       call MPI_Comm_size(comm, rank_count, ierr); call checked(ierr, 'reading communicator size')
-      if (storage_size(0) /= 32) call fail('32-bit default integers are required for solver mesh IDs')
+      if (storage_size(0) /= 32) call fail('32-bit default integers are required for local indices and MPI counts')
       owned_count = size(global_cells); nlocal_points = size(global_points)
       if (size(shapes) /= owned_count .or. size(nnodes) /= owned_count) call fail('invalid cell metadata')
       if (size(cell_nodes, 2) /= owned_count .or. any(nnodes > size(cell_nodes, 1))) &
@@ -161,8 +169,9 @@ contains
          end select
          if (nnodes(i) /= k) call fail('cell shape and vertex count disagree')
          do j = 1, k
-            idx = cell_nodes(j, i)
-            if (idx < 1 .or. idx > nlocal_points) call fail('connectivity is not local point indexing')
+            if (cell_nodes(j, i) < 1 .or. cell_nodes(j, i) > nlocal_points) &
+               call fail('connectivity is not local point indexing')
+            idx = int(cell_nodes(j, i))
             degree(idx) = degree(idx) + 1
          end do
       end do
@@ -174,7 +183,7 @@ contains
       degree = 0
       do i = 1, owned_count
          do j = 1, nnodes(i)
-            idx = cell_nodes(j, i)
+            idx = int(cell_nodes(j, i))
             incident(ptr(idx) + degree(idx)) = i
             degree(idx) = degree(idx) + 1
          end do
@@ -184,10 +193,10 @@ contains
       k = 0
       do i = 1, nlocal_points
          if (degree(i) == 0) cycle
-         k = k + 1; pairs(:, k) = [global_points(i), i]
+         k = k + 1; pairs(:, k) = [integer(gid) :: global_points(i), i]
       end do
       call sort_pairs(pairs, 1, nused)
-      used_ids = pairs(1, :); used_local = pairs(2, :)
+      used_ids = pairs(1, :); used_local = int(pairs(2, :))
       do i = 2, nused
          if (used_ids(i) == used_ids(i - 1)) call fail('duplicate local global-point ID')
       end do
@@ -197,7 +206,7 @@ contains
       ! This finds edge/corner neighbours without replicating a global mesh.
       sc = 0
       do i = 1, nused
-         p = modulo(used_ids(i), rank_count) + 1
+         p = int(modulo(used_ids(i), int(rank_count, gid))) + 1
          sc(p) = sc(p) + 1
       end do
       call MPI_Alltoall(sc, 1, MPI_INTEGER, rc, 1, MPI_INTEGER, comm, ierr)
@@ -205,9 +214,9 @@ contains
       call displacements(sc, sd, ns); call displacements(rc, rd, nr)
       allocate(registrations(2, ns), received(2, nr)); cursor = sd
       do i = 1, nused
-         p = modulo(used_ids(i), rank_count) + 1
+         p = int(modulo(used_ids(i), int(rank_count, gid))) + 1
          cursor(p) = cursor(p) + 1
-         registrations(:, cursor(p)) = [used_ids(i), rank_id]
+         registrations(:, cursor(p)) = [integer(gid) :: used_ids(i), rank_id]
       end do
       call exchange_records(2, registrations, received, sc, rc, sd, rd)
       deallocate(registrations)
@@ -220,7 +229,7 @@ contains
             last = last + 1
          end do
          do i = first, last
-            p = received(2, i) + 1
+            p = int(received(2, i)) + 1
             sc(p) = count32(int(sc(p), int64) + last - first + 1)
          end do
          first = last + 1
@@ -236,12 +245,12 @@ contains
             if (received(1, last + 1) /= received(1, first)) exit
             last = last + 1
          end do
-         owner = received(2, first) ! lexicographically sorted: minimum owning rank
+         owner = int(received(2, first)) ! lexicographically sorted: minimum owning rank
          do i = first, last
-            p = received(2, i) + 1
+            p = int(received(2, i)) + 1
             do j = first, last
                cursor(p) = cursor(p) + 1
-               replies(:, cursor(p)) = [received(1, first), received(2, j), owner]
+               replies(:, cursor(p)) = [integer(gid) :: received(1, first), received(2, j), owner]
             end do
          end do
          first = last + 1
@@ -253,17 +262,17 @@ contains
          slot = find_id(used_ids, shared(1, i))
          if (slot == 0) call fail('vertex directory returned an unknown point')
          idx = used_local(slot)
-         local_owner(idx) = shared(3, i)
+         local_owner(idx) = int(shared(3, i))
          if (shared(2, i) /= rank_id) wide = wide + degree(idx)
       end do
       raw_count = count32(wide)
       allocate(send_pairs(2, raw_count)); k = 0
       do i = 1, size(shared, 2)
-         dest = shared(2, i)
+         dest = int(shared(2, i))
          if (dest == rank_id) cycle
          idx = used_local(find_id(used_ids, shared(1, i)))
          do j = ptr(idx), ptr(idx + 1) - 1
-            k = k + 1; send_pairs(:, k) = [dest, incident(j)]
+            k = k + 1; send_pairs(:, k) = [integer(gid) :: dest, incident(j)]
          end do
       end do
       deallocate(shared, incident, ptr, degree)
@@ -281,10 +290,10 @@ contains
       allocate(send_cell(nsend), send_vertex(max_vertices, nsend), send_nnodes(nsend))
       send_vertex = 0
       do i = 1, nsend
-         p = send_pairs(1, i) + 1; cell = send_pairs(2, i)
+         p = int(send_pairs(1, i)) + 1; cell = int(send_pairs(2, i))
          send_count(p) = send_count(p) + 1; send_cell(i) = cell
          send_nnodes(i) = nnodes(cell)
-         send_vertex(1:nnodes(cell), i) = cell_nodes(1:nnodes(cell), cell)
+         send_vertex(1:nnodes(cell), i) = int(cell_nodes(1:nnodes(cell), cell))
       end do
       deallocate(send_pairs)
       call MPI_Alltoall(send_count, 1, MPI_INTEGER, recv_count, 1, MPI_INTEGER, comm, ierr)
@@ -295,9 +304,9 @@ contains
       metadata = 0
       do i = 1, ns
          cell = send_cell(i); k = nnodes(cell)
-         metadata(1:3, i) = [global_cells(cell), vtk_types(cell), k]
+         metadata(1:3, i) = [integer(gid) :: global_cells(cell), vtk_types(cell), k]
          do j = 1, k
-            idx = cell_nodes(j, cell)
+            idx = int(cell_nodes(j, cell))
             metadata(3 + j, i) = global_points(idx)
             metadata(3 + max_vertices + j, i) = local_owner(idx)
          end do
@@ -311,8 +320,8 @@ contains
       allocate(pairs(2, count32(wide)))
       pairs(1, 1:nused) = used_ids; pairs(2, :) = 0; k = nused
       do i = 1, ghost_count
-         j = remote_metadata(3, i)
-         if (j < 2 .or. j > max_vertices) call fail('invalid ghost vertex count')
+         if (remote_metadata(3, i) < 2 .or. remote_metadata(3, i) > max_vertices) call fail('invalid ghost vertex count')
+         j = int(remote_metadata(3, i))
          pairs(1, k + 1:k + j) = remote_metadata(4:3 + j, i)
          k = k + j
       end do
@@ -348,7 +357,7 @@ contains
       cell_ghost(owned_count + 1:) = 1_int8
       do i = 1, owned_count
          do j = 1, nnodes(i)
-            k = k + 1; connectivity(k) = int(vertex_map(cell_nodes(j, i)) - 1, int32)
+            k = k + 1; connectivity(k) = int(vertex_map(int(cell_nodes(j, i))) - 1, int32)
          end do
          offsets(i) = int(k, int32)
       end do
@@ -357,7 +366,7 @@ contains
             cell = owned_count + i
             cell_global(cell) = int(remote_metadata(1, i), int64)
             cell_owner(cell) = int(p - 1, int32); cell_type(cell) = int(remote_metadata(2, i), int8)
-            do j = 1, remote_metadata(3, i)
+            do j = 1, int(remote_metadata(3, i))
                slot = find_id(all_ids, remote_metadata(3 + j, i))
                if (slot == 0) call fail('missing ghost point')
                k = k + 1; connectivity(k) = int(slot - 1, int32)

@@ -19,9 +19,14 @@ contains
       character(len=12) :: bndfile, ibx_code
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
       integer :: i, j, ji, k, lm, iex, kmaxn, kk, kmaxe, kkk, jjj, jfx, jb, kxk, itr1, jj, jj1
-      integer :: ioy, ibid, ib1, ib2, ib3, ib4, ibx1, itl, ibgw, ibgw2, ibleed, ibdum
-      integer, dimension(4) :: ib_n
-      integer :: nb1, nb2, nb3, nb4
+      integer :: ioy, ibid, ibx1, itl, ibgw, ibgw2, ibleed, ibdum
+      integer(gid) :: ib1, ib2, ib3, ib4
+      integer(gid), dimension(4) :: ib_n
+      integer, dimension(4) :: ib_r ! legacy binary files hold 4-byte node IDs
+      integer(gid) :: nb4
+      integer(gid) :: nb3
+      integer(gid) :: nb2
+      integer(gid) :: nb1
       if (mesh_enabled) call mesh_load_boundaries(xmpie, scaler, turbulence == 1)
       kmaxe = xmpielrank(n)
 
@@ -55,13 +60,13 @@ contains
          else
             do ji = 1, merge(mesh_boundary_count, imaxb, mesh_enabled)
                if (mesh_enabled) then
-                  ibid = mesh_boundaries(1, ji)
+                  ibid = int(mesh_boundaries(1, ji))
                   ib1 = mesh_boundaries(2, ji)
                   ib2 = mesh_boundaries(3, ji)
                   ib3 = mesh_boundaries(4, ji)
                   ib4 = mesh_boundaries(5, ji)
                else
-                  read (10) ibid, ib1, ib2, ib3, ib4
+                  read (10) ibid, ib_r(1:4); ib1 = ib_r(1); ib2 = ib_r(2); ib3 = ib_r(3); ib4 = ib_r(4)
                end if
 
                if ((node_slot(ib1) .gt. 0) .and. (node_slot(ib2) .gt. 0) .and. (node_slot(ib3) .gt. 0)   .and. &
@@ -113,7 +118,7 @@ contains
                   itl = itl + 1
                   if (ibx1 .eq. 4) then
                      ibound_inum(itl) = ibgw
-                     if (mesh_enabled) ibound_inum(itl) = mesh_boundaries(7, ji)
+                     if (mesh_enabled) ibound_inum(itl) = int(mesh_boundaries(7, ji))
                      totiw = totiw + 1
                   end if
 
@@ -138,14 +143,14 @@ contains
 
             do ji = 1, merge(mesh_boundary_count, imaxb, mesh_enabled)
                if (mesh_enabled) then
-                  ibid = mesh_boundaries(1, ji)
+                  ibid = int(mesh_boundaries(1, ji))
                   ib_n(1) = mesh_boundaries(2, ji)
                   ib_n(2) = mesh_boundaries(3, ji)
                   ib_n(3) = mesh_boundaries(4, ji)
                   ib_n(4) = mesh_boundaries(5, ji)
-                  ibx1 = mesh_boundaries(6, ji)
+                  ibx1 = int(mesh_boundaries(6, ji))
                else
-                  read (10) ibid, ib_n(1), ib_n(2), ib_n(3), ib_n(4), ibx1
+                  read (10) ibid, ib_r(1:4), ibx1; ib_n = ib_r
                end if
 
                if (ibx1 .eq. 4) then
@@ -157,7 +162,7 @@ contains
                   itl = itl + 1
                   if (ibx1 .eq. 4) then
                      ibound_inum(itl) = ibgw
-                     if (mesh_enabled) ibound_inum(itl) = mesh_boundaries(7, ji)
+                     if (mesh_enabled) ibound_inum(itl) = int(mesh_boundaries(7, ji))
                      totiw = totiw + 1
                   end if
 
@@ -290,11 +295,11 @@ contains
          else
             do ji = 1, merge(mesh_boundary_count, imaxb, mesh_enabled)
                if (mesh_enabled) then
-                  ibid = mesh_boundaries(1, ji)
+                  ibid = int(mesh_boundaries(1, ji))
                   ib1 = mesh_boundaries(2, ji)
                   ib2 = mesh_boundaries(3, ji)
                else
-                  read (10) ibid, ib1, ib2
+                  read (10) ibid, ib_r(1:2); ib1 = ib_r(1); ib2 = ib_r(2)
                end if
 
                if ((node_slot(ib1) .gt. 0) .and. (node_slot(ib2) .gt. 0)) then
@@ -370,7 +375,7 @@ contains
                   itl = itl + 1
                   if ((ibx1 .eq. 4) .or. (ibx1 .eq. 99)) then
                      ibound_inum(itl) = ibgw; totiw = totiw + 1
-                     if (mesh_enabled) ibound_inum(itl) = mesh_boundaries(7, ji)
+                     if (mesh_enabled) ibound_inum(itl) = int(mesh_boundaries(7, ji))
                   end if
                   ibound_icode(itl) = ibx1
                   ibound_ibid(itl) = ibid
@@ -384,14 +389,14 @@ contains
          else
             do ji = 1, merge(mesh_boundary_count, imaxb, mesh_enabled)
                if (mesh_enabled) then
-                  ibid = mesh_boundaries(1, ji)
+                  ibid = int(mesh_boundaries(1, ji))
                   ib_n(1) = mesh_boundaries(2, ji)
                   ib_n(2) = mesh_boundaries(3, ji)
                   ib_n(3) = mesh_boundaries(4, ji)
                   ib_n(4) = mesh_boundaries(5, ji)
-                  ibx1 = mesh_boundaries(6, ji)
+                  ibx1 = int(mesh_boundaries(6, ji))
                else
-                  read (10) ibid, ib_n(1), ib_n(2), ib_n(3), ib_n(4), ibx1
+                  read (10) ibid, ib_r(1:4), ibx1; ib_n = ib_r
                end if
                if (bleed .eq. 1) then
                   ibdum = ibx1
@@ -426,7 +431,7 @@ contains
                   itl = itl + 1
                   if ((ibx1 .eq. 4) .or. (ibx1 .eq. 99)) then
                      ibound_inum(itl) = ibgw; totiw = totiw + 1
-                     if (mesh_enabled) ibound_inum(itl) = mesh_boundaries(7, ji)
+                     if (mesh_enabled) ibound_inum(itl) = int(mesh_boundaries(7, ji))
                   end if
                   ibound_icode(itl) = ibx1
                   ibound_ibid(itl) = ibid
