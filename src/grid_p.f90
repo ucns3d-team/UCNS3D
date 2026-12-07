@@ -122,7 +122,8 @@ contains
       integer, allocatable, dimension(:), intent(inout) :: xmpielrank
       integer, allocatable, dimension(:), intent(inout) :: xmpinrank
       integer :: i, j, k, l, m, itemr
-      integer, intent(in) :: nproc, imaxe, imaxn
+      integer, intent(in) :: nproc
+      integer(gid), intent(in) :: imaxe, imaxn
 
       if (mesh_distributed) then
          xmpielrank(n) = mesh_owned_count
@@ -147,7 +148,8 @@ contains
       integer, allocatable, dimension(:), intent(in) :: xmpie
       integer, allocatable, dimension(:), intent(inout) :: xmpil
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer, intent(in) :: imaxe, n, isize
+      integer, intent(in) :: n, isize
+      integer(gid), intent(in) :: imaxe
       real, allocatable, dimension(:, :), intent(inout) :: centerr
       integer, allocatable, dimension(:, :), intent(inout) :: glneigh, glneighper
       real, allocatable, dimension(:, :) :: centerx
@@ -431,7 +433,8 @@ contains
       integer, allocatable, dimension(:), intent(in) :: xmpie
       integer, allocatable, dimension(:), intent(inout) :: xmpil
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer, intent(in) :: imaxe, n, isize
+      integer, intent(in) :: n, isize
+      integer(gid), intent(in) :: imaxe
       real, allocatable, dimension(:, :), intent(inout) :: centerr
       integer, allocatable, dimension(:, :), intent(inout) :: glneigh, glneighper
       real, allocatable, dimension(:, :) :: centerx
@@ -442,7 +445,7 @@ contains
       integer :: i, j, k, kmaxe, icpuid, kj, tempi, tempt
       real :: xv, yc, zc
       real, dimension(1:dimensiona) :: cords
-      integer, allocatable, dimension(:) :: ids_flat
+      integer(gid), allocatable, dimension(:) :: ids_flat
 
       if (mesh_distributed) then
          call cells_geometry()
@@ -725,7 +728,8 @@ contains
       integer, allocatable, dimension(:), intent(in) :: xmpie
       integer, allocatable, dimension(:), intent(inout) :: xmpil
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer, intent(in) :: imaxe, n, isize
+      integer, intent(in) :: n, isize
+      integer(gid), intent(in) :: imaxe
       real, allocatable, dimension(:, :), intent(inout) :: centerr
       integer, allocatable, dimension(:, :), intent(inout) :: glneigh
       real, allocatable, dimension(:, :) :: centerx
@@ -769,7 +773,8 @@ contains
       integer, allocatable, dimension(:), intent(in) :: xmpie
       integer, allocatable, dimension(:), intent(inout) :: xmpil
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer, intent(in) :: imaxe, n, isize
+      integer, intent(in) :: n, isize
+      integer(gid), intent(in) :: imaxe
       real, allocatable, dimension(:, :), intent(inout) :: centerr
       integer, allocatable, dimension(:, :), intent(inout) :: glneigh
       real, allocatable, dimension(:, :) :: centerx
@@ -783,7 +788,7 @@ contains
       integer :: ifst, imax_cpu, imax_cput, sumcentral, sumcentral_t, approx
       real :: xv, yc, zc
       real, dimension(1:dimensiona) :: cords
-      integer, allocatable, dimension(:) :: ids_flat
+      integer(gid), allocatable, dimension(:) :: ids_flat
       if (mesh_distributed) then
          call cells_geometry()
          ! Flatten the positive neighbour IDs into a heap array with explicit loops.
@@ -850,7 +855,7 @@ contains
 
       if (iperiodicity .eq. 1) then
 
-         sumcentral_t = min(imaxe, iselem * isize)
+         sumcentral_t = int(min(imaxe, int(iselem, gid) * int(isize, gid)))
          approx = min(isize, (sumcentral_t / kmaxe) * iextend)
          if (n .eq. 0) then
             open (63, file='history.txt', form='formatted', action='write', position='append')
@@ -1159,10 +1164,16 @@ contains
       implicit none
       integer :: i, kmaxe, count_block
       integer, allocatable, dimension(:) :: xmpic, bin, val
+      logical :: gather_ids
       allocate (xmpic(0:isize - 1))
-
       xmpic = 0
       kmaxe = xmpielrank(n)
+
+      ! The list of all global cell IDs gathered on rank 0 (xmpi_re) serves only the
+      ! single-file writers that assemble the solution on rank 0. It cannot exist
+      ! once the global cell count exceeds a default integer; such meshes must use
+      ! the partitioned tecplot=6 output (enforced by check_big_mesh_support).
+      gather_ids = imaxe <= int(huge(0), gid)
 
       allocate (val(1:kmaxe))
       allocate (xgo(1:kmaxe))
@@ -1171,7 +1182,7 @@ contains
          xgo(i) = ielem_ihexgl(i)
       end do
 
-      if (n .eq. 0) then
+      if (n .eq. 0 .and. gather_ids) then
          allocate (xmpi_re(1:imaxe))
          xmpi_re = zero
       else
@@ -1188,8 +1199,8 @@ contains
          xmpic(xmpie(i)) = xmpic(xmpie(i)) + 1
          xmpil(i) = xmpic(xmpie(i))
       end do
-
       end if
+
       deallocate (xmpic)
 
       allocate (xmpiall(0:isize - 1), offset(0:isize - 1))
@@ -1201,15 +1212,19 @@ contains
       call mpi_allgather(kmaxe, 1, mpi_integer, xmpiall, 1, mpi_integer, mpi_comm_world, ierror)
 
       offset(0) = 0
-      do i = 1, isize - 1
-         offset(i) = offset(i - 1) + xmpiall(i - 1)
-      end do
+      if (gather_ids) then
+         do i = 1, isize - 1
+            offset(i) = offset(i - 1) + xmpiall(i - 1)
+         end do
 
-      do i = 1, kmaxe
-         val(i) = ielem_ihexgl(i)
-      end do
+         do i = 1, kmaxe
+            val(i) = int(ielem_ihexgl(i))
+         end do
 
-      call mpi_gatherv(val(1:kmaxe), kmaxe, mpi_integer, xmpi_re, xmpiall, offset, mpi_integer, 0, mpi_comm_world, ierror)
+         call mpi_gatherv(val(1:kmaxe), kmaxe, mpi_integer, xmpi_re, xmpiall, offset, mpi_integer, 0, mpi_comm_world, ierror)
+      else
+         offset = 0
+      end if
 
       deallocate (val)
 
@@ -1409,7 +1424,8 @@ contains
 !> @brief
 !> this subroutine memory for stencil allocation for all cells
       implicit none
-      integer, allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencil, ilocalstencilper
+      integer(gid), allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencil
+      integer, allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencilper
       integer, intent(in) :: numneighbours
       integer, intent(in) :: n
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
@@ -1447,16 +1463,17 @@ contains
 !> @brief
 !> this subroutine finds the shape of each cell
       implicit none
-      integer, intent(inout) :: imaxe
+      integer(gid), intent(inout) :: imaxe
       integer, allocatable, dimension(:), intent(inout) :: ieshape
       integer :: i1, i2, i3, i4, i5, i6, i7, i8, i, j, k, l, m, kk, info, fh, ll, mm, kn
       character(len=12) :: celfile, proc
       integer, intent(in) :: n
-      integer :: mesh_shape_counts(6)
+      integer(gid) :: mesh_shape_counts(6)
       if (mesh_enabled) then
          call mesh_shapes(ieshape, mesh_shape_counts, global_offsets_required=(tecplot == 5))
-         num_hexas = mesh_shape_counts(1); num_tetras = mesh_shape_counts(2)
-         num_pyramids = mesh_shape_counts(3); num_prisms = mesh_shape_counts(4)
+         ! Diagnostic counters only (default integers): saturate instead of overflowing.
+         num_hexas = int(min(mesh_shape_counts(1), int(huge(0), gid))); num_tetras = int(min(mesh_shape_counts(2), int(huge(0), gid)))
+         num_pyramids = int(min(mesh_shape_counts(3), int(huge(0), gid))); num_prisms = int(min(mesh_shape_counts(4), int(huge(0), gid)))
          if (n == 0) then
             open(63, file='history.txt', form='formatted', action='write', position='append')
             write(63, *) 'MPI mesh shape counts (hex,tet,pyramid,prism,quad,tri)', mesh_shape_counts
@@ -1627,8 +1644,9 @@ contains
 
       if (mesh_enabled) then
          if (tecplot == 5) then
-            nodes_offset_local = mesh_cells(10, :)
-            nodes_offset_local2 = mesh_cells(11, :)
+            ! mesh_shapes has verified that these offsets fit a default integer for tecplot=5.
+            nodes_offset_local = int(mesh_cells(10, :))
+            nodes_offset_local2 = int(mesh_cells(11, :))
          end if
          deallocate(mesh_cells)
          return
@@ -1651,11 +1669,21 @@ contains
 !> this subroutine finds the neighbours
       implicit none
       type(anode_ne), allocatable, dimension(:), intent(inout) :: dinoder
-      integer, intent(in) :: n, imaxe, restart, imaxn
+      integer, intent(in) :: n, restart
+      integer(gid), intent(in) :: imaxe, imaxn
       integer, allocatable, dimension(:), intent(in) :: xmpie, xmpin
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer :: i, j, ji, k, lm, iex, kmaxn, kk, kmaxe, ihax1, numnod, l, icn, l2, p, m, q, ij, c_n1, c_n2, c_n3, c_n4, d_n1, &
-         & d_n2, d_n3, d_n4
+      integer :: i, j, ji, lm, iex, kmaxn, kk, kmaxe, ihax1, numnod, l, icn, l2, m, q, ij
+      integer(gid) :: d_n4
+      integer(gid) :: d_n3
+      integer(gid) :: d_n2
+      integer(gid) :: d_n1
+      integer(gid) :: c_n4
+      integer(gid) :: c_n3
+      integer(gid) :: c_n2
+      integer(gid) :: c_n1
+      integer(gid) :: k
+      integer(gid) :: p
       integer :: it1, it2, it3, it4, it5, it6, it7, it8, itx, inx, itf, ifg, print_i, i1, i2, i3, i4, i5, i6, i7, i8, imbg, icface
       real :: delta, cpuer
       character(len=20) :: proc, neibfile, proc3
@@ -2073,8 +2101,15 @@ contains
       integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, kkj, countxsize
       integer, dimension(6) :: jx
       real, dimension(3) :: dumface1, dumface2
-      integer :: faceper1, faceper2, p, kkj2, kkj3, kkj4, kkj5, jj1, p1, p2, p3, p4, q1, q2, q3, q4, j1, j2, j3, j4, code_per1, &
-         & facex, iconsi, ixxff
+      integer :: faceper1, faceper2, p, kkj2, kkj3, kkj4, kkj5, jj1, q1, q2, q3, q4, code_per1, facex, iconsi, ixxff
+      integer(gid) :: j4
+      integer(gid) :: j3
+      integer(gid) :: j2
+      integer(gid) :: j1
+      integer(gid) :: p4
+      integer(gid) :: p3
+      integer(gid) :: p2
+      integer(gid) :: p1
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
       type(aconnx), allocatable, dimension(:), intent(inout) :: diconr, diconrpa, diconrpm, diconrpf
       type(aconnx), allocatable, dimension(:), intent(inout) :: dicons, diconspo
@@ -2296,7 +2331,7 @@ contains
                   else
                      ixxff = 3
                   end if
-                  iconsi = dICONRPA(n)%whichi(kj, 1); facex = dICONRPA(n)%whichi(kj, 2)
+                  iconsi = int(dICONRPA(n)%whichi(kj, 1)); facex = int(dICONRPA(n)%whichi(kj, 2))
 
                   call compute_centre3df(n, iconsi, facex, ixxff, cords)
 
@@ -2453,9 +2488,9 @@ contains
             if (i .ne. n) then
                k = k + 1
                call mpi_sendrecv(diconspo(k)%whichthey(1:diconspo(k)%howmanythey(1), 1:1), &
-                  & diconspo(k)%howmanythey(1), mpi_integer, i, icpuid, &
+                  & diconspo(k)%howmanythey(1), gid_mpi, i, icpuid, &
                   & dICONRPf(k)%whichi(1:dICONRPf(k)%howmanyi(1), 1:1), dICONRPf(k)%howmanyi(1), &
-                  & mpi_integer, diconspo(k)%procid, diconspo(k)%procid, mpi_comm_world, status, ierror)
+                  & gid_mpi, diconspo(k)%procid, diconspo(k)%procid, mpi_comm_world, status, ierror)
             end if
          end do
 
@@ -2624,9 +2659,9 @@ contains
       do i = 0, isize - 1
          if (i .ne. n) then
             k = k + 1
-            call mpi_sendrecv(diconr(n)%whichi(1:diconr(n)%howmanyi(1), 1:4), diconr(n)%howmanyi(1) * 4, mpi_integer, i, icpuid, &
+            call mpi_sendrecv(diconr(n)%whichi(1:diconr(n)%howmanyi(1), 1:4), diconr(n)%howmanyi(1) * 4, gid_mpi, i, icpuid, &
                & dICONs(k)%whichthey(1:dICONs(k)%howmanythey(1), 1:4), dICONs(k)%howmanythey(1) * 4, &
-               & mpi_integer, dICONs(k)%procid, dICONs(k)%procid, mpi_comm_world, status, ierror)
+               & gid_mpi, dICONs(k)%procid, dICONs(k)%procid, mpi_comm_world, status, ierror)
          end if
       end do
 
@@ -2657,9 +2692,9 @@ contains
       do i = 0, isize - 1
          if (i .ne. n) then
             k = k + 1
-            call mpi_sendrecv(dICONs(k)%ret(1:dICONs(k)%howmanythey(1)), dICONs(k)%howmanythey(1), mpi_integer, dICONs(k)%procid, &
+            call mpi_sendrecv(dICONs(k)%ret(1:dICONs(k)%howmanythey(1)), dICONs(k)%howmanythey(1), gid_mpi, dICONs(k)%procid, &
                & icpuid, &
-               & dICONs(k)%retm(1:diconr(n)%howmanyi(1)), diconr(n)%howmanyi(1), mpi_integer, i, i, mpi_comm_world, status, ierror)
+               & dICONs(k)%retm(1:diconr(n)%howmanyi(1)), diconr(n)%howmanyi(1), gid_mpi, i, i, mpi_comm_world, status, ierror)
          end if
       end do
 
@@ -2761,7 +2796,7 @@ contains
 !                           else
 !                           ixxff=3
 !                           end if
-                  iconsi = dICONRPA(n)%whichi(kj, 1); facex = dICONRPA(n)%whichi(kj, 2)
+                  iconsi = int(dICONRPA(n)%whichi(kj, 1)); facex = int(dICONRPA(n)%whichi(kj, 2))
 
                   call compute_centre2df(n, iconsi, facex, ixxff, cords)
 
@@ -2887,9 +2922,9 @@ contains
             if (i .ne. n) then
                k = k + 1
                call mpi_sendrecv(diconspo(k)%whichthey(1:diconspo(k)%howmanythey(1), 1:1), &
-                  & diconspo(k)%howmanythey(1), mpi_integer, i, icpuid, &
+                  & diconspo(k)%howmanythey(1), gid_mpi, i, icpuid, &
                   & dICONRPf(k)%whichi(1:dICONRPf(k)%howmanyi(1), 1:1), dICONRPf(k)%howmanyi(1), &
-                  & mpi_integer, diconspo(k)%procid, diconspo(k)%procid, mpi_comm_world, status, ierror)
+                  & gid_mpi, diconspo(k)%procid, diconspo(k)%procid, mpi_comm_world, status, ierror)
             end if
          end do
 !-------------------for debugging only -----------------------------------------!
@@ -2947,8 +2982,11 @@ contains
 !> this subroutine builds the large stencils
       implicit none
       integer, intent(in) :: n
-      integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, itrue, ic, print_i, kx, kxk, kk, candid, candid2
-      integer, dimension(1) :: stcon, stconc, stcons, stcong, isosa, iistart, ifsat, ix
+      integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, itrue, ic, print_i, kx, kxk, kk, candid
+      integer(gid) :: candid2
+      integer, dimension(1) :: stcon, stconc, stcons, isosa, iistart, ifsat
+      integer(gid), dimension(1) :: ix
+      integer(gid), dimension(1) :: stcong
       integer :: pik, jk, ibn, igd1, icomp_set, i2comp_set, extf2, test6
       real :: distf, x_ste, y_ste, z_ste, max_sten, min_sten, max_sten2, min_sten2, rcomp_set, testdist, testdiv
       real, dimension(1, 1:iselem) :: ilocalallelg3, ilocalallelgd
@@ -3337,8 +3375,11 @@ contains
 !> @brief
 !> this recursive subroutine builds the large stencils until the prescribed number of elements is reached
       implicit none
-      integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, itrue, jloop, candid
-      integer, dimension(1), intent(inout) :: stcon, stconc, stcons, stcong, isosa, iistart, ifsat, ix
+      integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, itrue, jloop
+      integer(gid) :: candid
+      integer, dimension(1), intent(inout) :: stcon, stconc, stcons, isosa, iistart, ifsat
+      integer(gid), dimension(1), intent(inout) :: ix
+      integer(gid), dimension(1), intent(inout) :: stcong
       if (mesh_distributed) then
          isosa(1) = iselemt(n)
          return
@@ -3418,7 +3459,9 @@ contains
       implicit none
       integer, intent(in) :: n
       integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, itrue, ic, print_i, kx, kxk, kk
-      integer, dimension(1) :: stcon, stconc, stcons, stcong, isosa, iistart, ifsat, ix
+      integer, dimension(1) :: stcon, stconc, stcons, isosa, iistart, ifsat
+      integer(gid), dimension(1) :: ix
+      integer(gid), dimension(1) :: stcong
       integer :: pik, jk, ibn, igd1, icomp_set, i2comp_set, extf2, test6
       real :: distf, x_ste, y_ste, z_ste, max_sten, min_sten, max_sten2, min_sten2, rcomp_set, testdist, testdiv
       real, dimension(1, 1:iselem) :: ilocalallelg3, ilocalallelgd
@@ -3789,7 +3832,9 @@ contains
 !> this recursive subroutine builds the large stencils suitable for periodic boundaries
       implicit none
       integer :: i, k, jjj, kj, j, l, im, io, ir, kmaxe, icpuid, itrue, jloop, flag_per
-      integer, dimension(1), intent(inout) :: stcon, stconc, stcons, stcong, isosa, iistart, ifsat, ix
+      integer, dimension(1), intent(inout) :: stcon, stconc, stcons, isosa, iistart, ifsat
+      integer(gid), dimension(1), intent(inout) :: ix
+      integer(gid), dimension(1), intent(inout) :: stcong
       if (mesh_distributed) then
          isosa(1) = iselemt(n)
          return
@@ -3934,7 +3979,8 @@ contains
 !> this subroutine checks if some candidate elements already belong to the an existing list of neighbours
       implicit none
       integer, intent(in) :: n
-      integer, dimension(1), intent(inout) :: stcon, ix, ifsat
+      integer, dimension(1), intent(inout) :: stcon, ifsat
+      integer(gid), dimension(1), intent(inout) :: ix
       integer :: i, j, k
       ifsat(1) = 1
       do i = 1, iselemt(n)
@@ -4164,7 +4210,8 @@ contains
       real, dimension(iselemt(n)) :: rdistl
       integer, dimension(iselemt(n)) :: idistl
       real :: minds, xc, yc, zc, xl, yl, zl
-      integer :: i, j, k, l, m, kmaxe
+      integer :: i, j, k, l, kmaxe
+      integer(gid) :: m
       kmaxe = xmpielrank(n)
       do i = 1, kmaxe
          minds = 0.0
@@ -4209,7 +4256,8 @@ contains
       integer :: iwhichsten, ishyape, isatisfied, iconsi, n_node
       integer :: i, j, k, l, m, o, p, kmaxe, icount, icpuid, iatrue, ig, il, ifg, stnsha, itgh, kk, kxk, ix, ifvs, ixcz, iadd, &
          & iadd2, iadd3, itarget, iaddx, iaddx1, ifno, igvd
-      integer :: candid, candid2
+      integer :: candid
+      integer(gid) :: candid2
       real, dimension(1:8, 1:dimensiona) :: vext
       integer :: is_periodic
 
@@ -4781,7 +4829,8 @@ contains
       integer :: iwhichsten, ishyape, isatisfied, iconsi, n_node
       integer :: i, j, k, l, m, o, p, kmaxe, icount, icpuid, iatrue, ig, il, ifg, stnsha, itgh, kk, kxk, ix, ifvs, ixcz, iadd, &
          & iadd2, iadd3, itarget, iaddx, iaddx1, ifno
-      integer :: candid, candid2
+      integer :: candid
+      integer(gid) :: candid2
       real, dimension(1:8, 1:dimensiona) :: vext
       integer :: is_periodic
       is_periodic = 0
@@ -5282,7 +5331,7 @@ contains
                numneighbours = ilx * extf
                imaxdegfree = numneighbours - 1
                itemd = (ilx * extf) * iextend
-               iselem = min(itemd, imaxe - 1)
+               iselem = int(min(int(itemd, gid), imaxe - 1))
                iselemt(n:n) = iselem
                ioverst = iselem
                ioverto = iselem
@@ -5291,7 +5340,7 @@ contains
                numneighbours = ilx * extf
                imaxdegfree = numneighbours - 1
                itemd = (ilx * extf) * iextend
-               iselem = min(itemd, imaxe - 1)
+               iselem = int(min(int(itemd, gid), imaxe - 1))
                iselemt(n:n) = iselem
                ioverst = iselem
                ioverto = iselem
@@ -5348,7 +5397,7 @@ contains
                numneighbours = ilx * extf
                imaxdegfree = numneighbours - 1
                itemd = (ilx * extf) * iextend
-               iselem = min(itemd, imaxe - 1)
+               iselem = int(min(int(itemd, gid), imaxe - 1))
                iselemt(n:n) = iselem
                ioverst = iselem
                ioverto = iselem
@@ -5357,7 +5406,7 @@ contains
                numneighbours = ilx * extf
                imaxdegfree = numneighbours - 1
                itemd = (ilx * extf) * iextend
-               iselem = min(itemd, imaxe - 1)
+               iselem = int(min(int(itemd, gid), imaxe - 1))
                iselemt(n:n) = iselem
                ioverst = iselem
                ioverto = iselem
@@ -5387,7 +5436,7 @@ contains
                numneighbours = 5
                imaxdegfree = numneighbours - 1
                itemd = 20
-               iselem = min(itemd, imaxe - 1)
+               iselem = int(min(int(itemd, gid), imaxe - 1))
                iselemt(n:n) = iselem
                ioverst = iselem
                ioverto = iselem
@@ -5396,7 +5445,7 @@ contains
                numneighbours = ilx * extf
                imaxdegfree = numneighbours - 1
                itemd = (ilx * extf) * iextend
-               iselem = min(itemd, imaxe - 1)
+               iselem = int(min(int(itemd, gid), imaxe - 1))
                iselemt(n:n) = iselem
                ioverst = iselem
                ioverto = iselem
@@ -5576,15 +5625,16 @@ contains
 !> @brief
 !> this subroutine is establishing which of the stencils are admissible and which cells can use the weno algorithms
       implicit none
-      integer, intent(in) :: n, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxe
       integer, allocatable, dimension(:), intent(in) :: xmpie
       integer, allocatable, dimension(:), intent(in) :: xmpielrank
-      integer, allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencil
+      integer(gid), allocatable, dimension(:, :, :, :), intent(inout) :: ilocalstencil
       integer, intent(in) :: numneighbours
       integer, intent(in) :: typesten, restart
       integer :: i, j, ji, k, lm, kmaxn, kk, kmaxe, iaa, kx, l, itrr, itrx, itry, itarget
       integer :: it1, it2, it3, it4, it5, it6, it7, it8, itx, inx, itf, ifg, kmh, jng, ichg
-      integer, dimension(12, 1000) :: items
+      integer(gid), dimension(12, 1000) :: items
 
       kmaxe = xmpielrank(n)
 
@@ -5982,7 +6032,8 @@ contains
       implicit none
       type(anode_number), allocatable, dimension(:, :), intent(inout) :: dinode
       integer, allocatable, dimension(:, :, :), intent(inout) :: xmpinnumber
-      integer, intent(in) :: n, imaxn, imaxe
+      integer, intent(in) :: n
+      integer(gid), intent(in) :: imaxn, imaxe
       integer, allocatable, dimension(:), intent(in) :: xmpie, xmpin
       integer, allocatable, dimension(:), intent(in) :: xmpielrank, xmpinrank
       integer, intent(inout) :: imaxb

@@ -19,7 +19,8 @@ CONTAINS
       integer, INTENT(IN) :: N
       REAL, allocatable, DIMENSION(:) :: RG, ARG
       CHARACTER(LEN=20) :: PROC, RESTFILE, PROC3
-      INTEGER :: prev_turbequation, INITIAL, III, i, k, jx, QQP, INC, kmaxe, jkn, ki, iterr, JX2, KX, icompwrt, ICONSIDERED
+      integer :: prev_turbequation, INITIAL, III, i, k, jx, QQP, INC, kmaxe, jkn, ki, iterr, KX, icompwrt, ICONSIDERED
+      integer(gid) :: JX2
       INTEGER :: ELTYPE, ELEM_DEC, COUNT_1
       REAL :: VOLTEMP
       real, dimension(1:nof_Variables + turbulenceequations + passivescalar) :: veccos

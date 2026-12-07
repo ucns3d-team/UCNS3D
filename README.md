@@ -150,6 +150,16 @@ The executable is:
 ucns3d_p
 ```
 
+### Very big meshes
+
+Meshes with more than 2^31-1 (about 2.1 billion) cells or vertices need a build with 64-bit global IDs:
+
+```bash
+make -f Makefile COMPILER=gnu BIGMESH=1 clean all
+```
+
+`BIGMESH=1` works with every compiler profile. Such meshes also need binary `GRID` files, non-periodic boundaries and the partitioned output (output format 6). A normal build stops at start-up with a message if the mesh is too big for it. Always run `clean` when switching between the two builds. Details, the UGRID translator and the Gmsh reader are described in [docs/BIGMESH.md](docs/BIGMESH.md).
+
 The folders under [bin](bin) contain matching compiler-specific Makefile templates, but [src/Makefile](src/Makefile) is the main build file.
 
 ## Compile-Time Bounds
@@ -199,7 +209,7 @@ make -f Makefile COMPILER=cray GPU_MAX_CONFIG=/path/to/UCNS3D.DAT clean all
 
 A run directory normally contains:
 
-- a mesh file named `grid.msh`, or native files named `GRID.cel`, `GRID.vrt`, and `GRID.bnd`
+- a mesh file named `grid.msh` (Gmsh format 2.2 or 4.1, or ANSYS Fluent) or `grid.ugrid` with `grid.mapbc`, or native files named `GRID.cel`, `GRID.vrt`, and `GRID.bnd`
 - the runtime input file `UCNS3D.DAT`
 - the executable `ucns3d_p`
 

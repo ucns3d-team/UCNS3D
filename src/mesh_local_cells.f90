@@ -7,6 +7,7 @@ module mesh_local_cells
    use mesh_mpi_io
    use mesh_local_nodes, only: node_sort
    use mpi
+   use gid_kinds, only: gid
    use iso_fortran_env, only: int64
    implicit none
    private
@@ -14,20 +15,22 @@ module mesh_local_cells
    public :: cell_cache_slot
    public :: cell_owner, cell_index, cell_centre, cell_centres, cell_neighbour, cells_count
    integer :: cells_count = 0, capacity = 0
-   integer, allocatable :: ids_cache(:), owner_cache(:), index_cache(:), neighbours(:, :), buckets(:)
+   ! ids_cache and neighbours hold global cell IDs (kind gid).
+   integer(gid), allocatable :: ids_cache(:), neighbours(:, :)
+   integer, allocatable :: owner_cache(:), index_cache(:), buckets(:)
    logical, allocatable :: geometry_ready(:)
    real, allocatable :: centres(:, :)
 contains
    integer function cell_cache_slot(id) result(slot)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       slot = slot_of(id)
       if (slot == 0) call mesh_fail('stencil cell missing from setup cache')
    end function
 
    integer function slot_of(id) result(slot)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       integer :: b, start
       slot = 0
       if (.not. allocated(buckets) .or. id <= 0) return
@@ -57,7 +60,8 @@ contains
    subroutine reserve(count)
       implicit none
       integer, intent(in) :: count
-      integer, allocatable :: itmp(:), matrix(:, :)
+      integer, allocatable :: itmp(:)
+      integer(gid), allocatable :: gtmp(:), matrix(:, :)
       real, allocatable :: rtmp(:, :)
       logical, allocatable :: ltmp(:)
       integer :: new_capacity, i
@@ -66,9 +70,9 @@ contains
       wide = max(int(count, int64), 2_int64 * capacity, 16_int64)
       if (2_int64 * wide + 1 >= huge(0)) call mesh_fail('local cell cache exceeds int32')
       new_capacity = int(wide)
-      allocate(itmp(new_capacity)); itmp = 0
-      if (cells_count > 0) itmp(1:cells_count) = ids_cache(1:cells_count)
-      call move_alloc(itmp, ids_cache)
+      allocate(gtmp(new_capacity)); gtmp = 0
+      if (cells_count > 0) gtmp(1:cells_count) = ids_cache(1:cells_count)
+      call move_alloc(gtmp, ids_cache)
       allocate(itmp(new_capacity)); itmp = 0
       if (cells_count > 0) itmp(1:cells_count) = owner_cache(1:cells_count)
       call move_alloc(itmp, owner_cache)
@@ -106,7 +110,7 @@ contains
 
    integer function cell_owner(id) result(value)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       integer :: slot
       if (mesh_distributed) then
          slot = slot_of(id)
@@ -119,7 +123,7 @@ contains
 
    integer function cell_index(id) result(value)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       integer :: slot
       if (mesh_distributed) then
          slot = slot_of(id)
@@ -132,7 +136,8 @@ contains
 
    real function cell_centre(id, d) result(value)
       implicit none
-      integer, intent(in) :: id, d
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: d
       integer :: slot
       if (mesh_distributed) then
          slot = slot_of(id)
@@ -148,7 +153,8 @@ contains
 
    function cell_centres(id, first, last) result(values)
       implicit none
-      integer, intent(in) :: id, first, last
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: first, last
       real :: values(last - first + 1)
       integer :: d
       do d = first, last
@@ -156,9 +162,11 @@ contains
       end do
    end function
 
-   integer function cell_neighbour(id, face) result(value)
+   ! Global ID of the neighbour of global cell "id" across "face".
+   integer(gid) function cell_neighbour(id, face) result(value)
       implicit none
-      integer, intent(in) :: id, face
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: face
       integer :: slot
       if (mesh_distributed) then
          slot = slot_of(id)
@@ -185,10 +193,11 @@ contains
 
    subroutine cells_fetch(ids, with_geometry)
       implicit none
-      integer, intent(in) :: ids(:)
+      integer(gid), intent(in) :: ids(:)
       logical, intent(in) :: with_geometry
-      integer, allocatable :: work(:), requested(:), owners(:), indices(:), requests(:, :), destinations(:)
-      integer, allocatable :: received(:, :), replies(:, :), returned(:, :)
+      integer(gid), allocatable :: work(:), requested(:), replies(:, :), returned(:, :)
+      integer, allocatable :: owners(:), indices(:), requests(:, :), destinations(:)
+      integer, allocatable :: received(:, :)
       real, allocatable :: values(:, :), coords(:, :)
       integer :: i, k, unique, slot, local_index
       allocate(work(size(ids))); k = 0
@@ -239,7 +248,7 @@ contains
       call route_integer(replies, destinations, returned)
       call route_real(values, destinations, coords)
       do i = 1, size(returned, 2)
-         slot = slot_of(requested(returned(1, i)))
+         slot = slot_of(requested(int(returned(1, i))))
          neighbours(:, slot) = returned(2:7, i); centres(:, slot) = coords(:, i)
          geometry_ready(slot) = .true.
       end do
@@ -247,8 +256,10 @@ contains
 
    subroutine cells_stencils()
       implicit none
-      integer, allocatable :: head(:), used(:), requests(:), pending(:)
-      integer :: i, j, k, slot, candidate, count_needed, complete, all_complete, ierr, target, nc
+      integer, allocatable :: head(:), used(:)
+      integer(gid), allocatable :: requests(:), pending(:)
+      integer(gid) :: candidate
+      integer :: i, j, k, slot, count_needed, complete, all_complete, ierr, target, nc
       nc = size(ielem_ihexgl); target = iselemt(n)
       allocate(head(nc), used(nc), requests(nc)); head = 1; used = 1
       ilocalallelg = 0

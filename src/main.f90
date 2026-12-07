@@ -61,6 +61,7 @@ PROGRAM UCNS3D
    cpux1(1) = mpi_wtime()
 
    call open_arbitrary(n, imaxe, imaxn, imaxb) !> open the grid files
+   call check_big_mesh_support(n) !> refuse configurations that cannot hold 64-bit global IDs
 
    call shallocation(ieshape, imaxe) !> allocate arrays for shape of each element
 

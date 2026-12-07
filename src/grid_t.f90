@@ -1102,7 +1102,8 @@ contains
 !> this subroutine computes the volume of elements
       implicit none
       integer, intent(in) :: iconsidered
-      integer :: i, k, kmaxe, jx, jx2, eltype, elem_dec
+      integer :: i, k, kmaxe, jx, eltype, elem_dec
+      integer(gid) :: jx2
       real :: dumv1, dumv2, dumv3, dumv5
       real, dimension(1:8, 1:dimensiona) :: vext
       real, dimension(1:8, 1:dimensiona) :: nodes_list
@@ -1215,7 +1216,8 @@ contains
       implicit none
       integer, intent(in) :: iconsidered
 !$    integer :: omp_in_parallel, omp_get_thread_num
-      integer :: i, k, kmaxe, jx, jx2, eltype, elem_dec
+      integer :: i, k, kmaxe, jx, eltype, elem_dec
+      integer(gid) :: jx2
       real :: dumv1, dumv2, dumv3, dumv5
       real, dimension(1:8, 1:dimensiona) :: vext
       real, dimension(1:8, 1:dimensiona) :: nodes_list

@@ -4,6 +4,7 @@ module mesh_local_nodes
    use declaration, only: dinoder, dinoder2, dimensiona, iperiodicity, imaxn
    use mpiinfo, only: n
    use mesh_mpi_io
+   use gid_kinds, only: gid
    use iso_fortran_env, only: int64
    implicit none
    private
@@ -13,11 +14,20 @@ module mesh_local_nodes
    public :: local_nodes_init, local_nodes_adjacency, local_nodes_remote, local_nodes_release
    public :: local_nodes_release_adjacency, node_sort
    logical :: local_nodes_enabled = .false.
-   integer, allocatable :: node_ids(:), node_owners(:), buckets(:)
-   integer, allocatable :: adjacent_ptr(:), adjacent_cells(:), remote_ptr(:), remote_cells(:)
+   ! node_ids and remote_cells hold global vertex / cell IDs (kind gid).
+   integer(gid), allocatable :: node_ids(:), remote_cells(:)
+   integer, allocatable :: node_owners(:), buckets(:)
+   integer, allocatable :: adjacent_ptr(:), adjacent_cells(:), remote_ptr(:)
    real, allocatable :: node_xyz(:, :)
+   interface node_sort
+#ifdef BIGMESH
+      module procedure node_sort_local, node_sort_gid
+#else
+      module procedure node_sort_local
+#endif
+   end interface
 contains
-   recursive subroutine node_sort(a, left, right)
+   recursive subroutine node_sort_local(a, left, right)
       implicit none
       integer, intent(inout) :: a(:)
       integer, intent(in) :: left, right
@@ -36,19 +46,43 @@ contains
          i = i + 1; j = j - 1
          if (i > j) exit
       end do
-      if (left < j) call node_sort(a, left, j)
-      if (i < right) call node_sort(a, i, right)
+      if (left < j) call node_sort_local(a, left, j)
+      if (i < right) call node_sort_local(a, i, right)
+   end subroutine
+
+   recursive subroutine node_sort_gid(a, left, right)
+      implicit none
+      integer(gid), intent(inout) :: a(:)
+      integer, intent(in) :: left, right
+      integer :: i, j
+      integer(gid) :: pivot, swap
+      if (left >= right) return
+      pivot = a(left + (right - left) / 2); i = left; j = right
+      do
+         do while (a(i) < pivot)
+            i = i + 1
+         end do
+         do while (a(j) > pivot)
+            j = j - 1
+         end do
+         if (i > j) exit
+         swap = a(i); a(i) = a(j); a(j) = swap
+         i = i + 1; j = j - 1
+         if (i > j) exit
+      end do
+      if (left < j) call node_sort_gid(a, left, j)
+      if (i < right) call node_sort_gid(a, i, right)
    end subroutine
 
    integer function node_slot(id) result(slot)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       integer :: b, start
       slot = 0
       if (id <= 0) return
       if (.not. local_nodes_enabled) then
          if (id <= size(dinoder)) then
-            if (dinoder(id)%itor > 0) slot = id
+            if (dinoder(id)%itor > 0) slot = int(id)
          end if
          return
       end if
@@ -66,7 +100,7 @@ contains
 
    integer function node_final_index(id) result(value)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       if (local_nodes_enabled) then
          value = node_slot(id)
          if (value == 0) call mesh_fail('missing vertex at final local renumbering')
@@ -77,7 +111,8 @@ contains
 
    integer function node_output_owner(id, legacy_owners) result(value)
       implicit none
-      integer, intent(in) :: id, legacy_owners(:)
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: legacy_owners(:)
       if (local_nodes_enabled) then
          value = node_owners(node_slot(id))
       else
@@ -87,13 +122,14 @@ contains
 
    logical function node_present(id)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       node_present = node_slot(id) > 0
    end function
 
    real function node_coord(id, d) result(value)
       implicit none
-      integer, intent(in) :: id, d
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: d
       integer :: slot
       if (local_nodes_enabled) then
          slot = node_slot(id)
@@ -106,7 +142,7 @@ contains
 
    function node_coords(id) result(values)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       real :: values(dimensiona)
       integer :: slot
       if (local_nodes_enabled) then
@@ -120,9 +156,10 @@ contains
 
    subroutine local_nodes_init(connectivity, counts, scale)
       implicit none
-      integer, intent(in) :: connectivity(:, :), counts(:)
+      integer(gid), intent(in) :: connectivity(:, :)
+      integer, intent(in) :: counts(:)
       real, intent(in) :: scale
-      integer, allocatable :: ids(:)
+      integer(gid), allocatable :: ids(:)
       integer :: i, j, k, total, unique, b
       integer(int64) :: wide
       wide = sum(int(counts, int64))
@@ -163,7 +200,8 @@ contains
 
    subroutine local_nodes_adjacency(connectivity, counts)
       implicit none
-      integer, intent(in) :: connectivity(:, :), counts(:)
+      integer(gid), intent(in) :: connectivity(:, :)
+      integer, intent(in) :: counts(:)
       integer, allocatable :: cursor(:)
       integer :: i, j, slot
       allocate(adjacent_ptr(size(node_ids) + 1)); adjacent_ptr = 0
@@ -191,7 +229,8 @@ contains
    subroutine local_nodes_remote(owners)
       implicit none
       integer, intent(in) :: owners(:)
-      integer, allocatable :: ptr(:), cells(:), cell_owners(:), cell_indices(:)
+      integer, allocatable :: ptr(:), cell_owners(:), cell_indices(:)
+      integer(gid), allocatable :: cells(:)
       integer :: i, j, k
       call mesh_incidence(node_ids, ptr, cells)
       if (mesh_distributed) then
@@ -218,7 +257,7 @@ contains
 
    integer function node_degree(id) result(value)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       integer :: slot
       value = 0
       if (local_nodes_enabled) then
@@ -231,7 +270,8 @@ contains
 
    integer function node_cell(id, position) result(value)
       implicit none
-      integer, intent(in) :: id, position
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: position
       if (local_nodes_enabled) then
          value = adjacent_cells(adjacent_ptr(node_slot(id)) + position - 1)
       else
@@ -241,7 +281,7 @@ contains
 
    integer function node_remote_count(id) result(value)
       implicit none
-      integer, intent(in) :: id
+      integer(gid), intent(in) :: id
       integer :: slot
       value = 0
       if (local_nodes_enabled) then
@@ -252,9 +292,11 @@ contains
       end if
    end function
 
-   integer function node_remote_cell(id, position) result(value)
+   ! Global ID of a remote cell touching vertex "id".
+   integer(gid) function node_remote_cell(id, position) result(value)
       implicit none
-      integer, intent(in) :: id, position
+      integer(gid), intent(in) :: id
+      integer, intent(in) :: position
       if (local_nodes_enabled) then
          value = remote_cells(remote_ptr(node_slot(id)) + position - 1)
       else

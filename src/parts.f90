@@ -106,7 +106,8 @@ contains
       Integer :: i, j, elementid, node1, node2, node3, node4, node5, node6, node7, node8, counternodes2, k
       Integer :: vweight
       Integer, allocatable, dimension(:, :, :) :: Compweight, Commweight
-      INTEGER, INTENT(IN) :: N, IMAXE, imaxn
+      INTEGER, INTENT(IN) :: N
+      integer(gid), INTENT(IN) :: IMAXE, imaxn
       INTEGER, ALLOCATABLE, DIMENSION(:), INTENT(INOUT) :: XMPIE
       integer, allocatable, dimension(:) :: testar, pweight, pweight2
       integer(c_int) :: partition_result
@@ -121,7 +122,8 @@ contains
       real(c_float), allocatable, dimension(:) :: tpwgts
       real(c_float), allocatable, dimension(:) :: UBVEC
 
-      integer :: mesh_nodes(8), mesh_nn, mesh_shape, mesh_faces, mesh_i
+      integer(gid) :: mesh_nodes(8)
+      integer :: mesh_nn, mesh_shape, mesh_faces, mesh_i
       call partition_check_library()
       if (isize < 1 .or. imaxe < isize) &
          call partition_fail('ParMETIS requires at least one input cell per MPI rank')
@@ -132,8 +134,9 @@ contains
       tsize = isizee
       allocate (xmpiee(1:isize))
 
-      xmpiee = imaxe / isize
-      xmpiee(isize) = imaxe - (imaxe / isize) * (isize - 1)
+      ! Per-rank input blocks must fit a default integer even when imaxe does not.
+      xmpiee = gid_local(imaxe / isize, 'cells per MPI rank (use more MPI ranks)')
+      xmpiee(isize) = gid_local(imaxe - (imaxe / isize) * (isize - 1), 'cells per MPI rank (use more MPI ranks)')
 
       allocate (elmdist(isize + 1))
 

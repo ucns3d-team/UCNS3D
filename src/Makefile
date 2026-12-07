@@ -259,5 +259,12 @@ endif
 
 FFLAGS += $(GPU_MAX_FLAGS)
 
+# BIGMESH=1 builds with 64-bit global cell/vertex IDs, for meshes beyond 2^31-1 cells or vertices.
+# The default build uses 32-bit IDs and stops at start-up if the mesh is too big for it.
+# Run make clean when switching between the two.
+ifeq ($(BIGMESH),1)
+FFLAGS += -DBIGMESH
+endif
+
 
 include Makefile_common

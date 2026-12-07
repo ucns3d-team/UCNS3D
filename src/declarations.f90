@@ -7,6 +7,7 @@ module declaration
 !_____________________________________________ end header of module________________________________________________________!
 !--------------------------------------------------------------------------------------------------------------------------!
 
+   use gid_kinds, only: gid, gid_mpi, gid_local ! 64-bit kind for global cell/vertex IDs
    implicit none
 
    ! Axisymmetric FV geometry. Absent AXISSYMMETRIC.DAT leaves every flag off.
@@ -229,12 +230,13 @@ module declaration
    integer :: boundtype !type of boundary condition supersonic,  subsonic
    integer :: nproc !number of cpus
    integer :: initcond !initial condition type
+   logical :: big_mesh_ids = .false. !global IDs beyond 32 bits (or the ID test shift) are in use
    integer :: wenwrt !weno wrt to which variable conserved, characteristics etc
    integer :: poly !interpolating polynomials 1 generic, 2 legendre
    integer :: ivortex !q criterion com putation
    integer :: icarlos1 !index for considered element passive scalars, complicated inflow condition
    integer :: icarlos2 !index for considered face passive scalars, complicated inflow condition
-   integer :: imaxe !total number of elements of the grid
+   integer(gid) :: imaxe !total number of elements of the grid (global-ID kind: may exceed 2**31-1)
    integer :: ntmax !maximum number of iterations
    integer :: ihax1 !temporary integer used as pointer for operations regarding hexahedral elements
    integer :: limiter !slope limiter
@@ -255,7 +257,7 @@ module declaration
    integer :: rescountert !counter for turbulence residuals
    integer :: ilx !degrees of freedom for required order of accuracy
    integer :: imaxb !total number of boundary conditions
-   integer :: imaxn !total number of nodes present in the grid
+   integer(gid) :: imaxn !total number of nodes present in the grid (global-ID kind: may exceed 2**31-1)
    integer :: in !index for considered cell
    integer :: iorder, iorder2 !order of accuracy (spatial)
    integer :: ioverst ! number of elements for the stencil overdetermined matrix required for avoiding ill conditions
@@ -345,6 +347,9 @@ module declaration
    real :: transition_location, transition_ramp_length
    real :: prace_t1, prace_t2, prace_t3, prace_t4, prace_t5, prace_t6, prace_t7, prace_t8, prace_t9, pr_t1, pr_t2, pr_t3, pr_t4, &
       & pr_t5, pr_t6, pr_t7, pr_t8, prace_tx1, prace_tx2, prace_tx3
+   ! statistics, taylor-green: time of the halo exchange and reconstruction done by the diagnostic, which the first stage of the
+   ! next step reuses instead of repeating them; prace_reuse is their sum for the stage being reported (zero if nothing reused)
+   real :: pr_d1, pr_d2, prace_dhalo = 0.0, prace_drecon = 0.0, prace_reuse = 0.0
    real :: prace_imph, pr_th ! statistics, dual time (method 11): halo time inside the implicit sweeps, accumulated per step
 !------------------start bleed parameters-------------------!
    integer :: bleed_number, bleed, bleed_type
@@ -411,9 +416,11 @@ module declaration
    integer, allocatable, dimension(:, :) :: glneigh !globalist of all the neighbours in the grid
    integer, allocatable, dimension(:, :) :: glneighper !globalist of all the rotational periodic neighbours in the grid
    !allocatable index for describing which stencil is considered within the directional stencil construction routine
-   integer, allocatable, dimension(:) :: xsize, xgo, xgo_v, chunk_size
+   integer, allocatable, dimension(:) :: xsize, xgo_v, chunk_size
+   integer(gid), allocatable, dimension(:) :: xgo !global ID of each local cell (checkpoint ordering)
    !allocatable arrays for local and global indexing of nodes belonging to each cpu (no duplications)
-   integer, allocatable, dimension(:) :: my_nodesl, my_nodesg
+   integer, allocatable, dimension(:) :: my_nodesl
+   integer(gid), allocatable, dimension(:) :: my_nodesg
    !wall-surface output (tecplot=5): compact wall node numbering and the owned wall nodes of this cpu
    integer :: nwallnodes = 0, kmaxn_pw = 0
    integer, allocatable, dimension(:) :: wall_my_nodesl
@@ -424,9 +431,9 @@ module declaration
    integer, allocatable, dimension(:) :: el_int, el_bnd
    integer, allocatable, dimension(:) :: pare, dose, pareel, pares
    integer, allocatable, dimension(:, :) :: doseel, soseel
-   integer, allocatable, dimension(:, :, :, :) :: ilocalstencil !4-d array for stencils
+   integer(gid), allocatable, dimension(:, :, :, :) :: ilocalstencil !4-d array for stencils (global cell IDs)
    integer, allocatable, dimension(:, :, :, :) :: ilocalstencilper !4-d array for rotational periodic stencils
-   integer, allocatable, dimension(:, :, :, :) :: ilocalallelg !4-d array for stencils
+   integer(gid), allocatable, dimension(:, :, :, :) :: ilocalallelg !4-d array for stencils (global cell IDs)
    integer, allocatable, dimension(:, :, :, :) :: ilocalallelgper !4-d array for rotational periodic stencils
    integer, allocatable, dimension(:) :: xmpie !global list of number of elements that belong to each cpu
    integer, allocatable, dimension(:) :: xmpil !local list of number of elements that belong to each cpu
@@ -437,7 +444,8 @@ module declaration
    integer, allocatable, dimension(:) :: stcon !dummy variable for recursive subroutine of stencils
    integer, allocatable, dimension(:) :: stconc !dummy variable for recursive subroutine of stencils
    integer, allocatable, dimension(:) :: stcons !dummy variable for recursive subroutine of stencils
-   integer, allocatable, dimension(:) :: list, ineb, iperb, nodelist !dummy variable for recursive subroutine of stencils
+   integer, allocatable, dimension(:) :: list, ineb, iperb !dummy variable for recursive subroutine of stencils
+   integer(gid), allocatable, dimension(:) :: nodelist !vertex IDs of the considered cell
    integer, allocatable, dimension(:, :, :, :) :: ilocalalls !dummy variable for recursive subroutine of stencils
    integer :: thermal, temp_model
    ! Green-Gauss face values, set per code profile in parameters.f90: 0 = arithmetic mean (legacy),
@@ -717,7 +725,7 @@ module declaration
       integer :: howmany !how many elements are needed
       !array holding the number of variables to be sent/received
       real, allocatable, dimension(:, :) :: facesol, facesol_m, facesol_dg
-      integer, allocatable, dimension(:, :) :: vertpp !vertex mapping between different processes
+      integer(gid), allocatable, dimension(:, :) :: vertpp !vertex mapping between different processes
    end type aexchange_boundhi
 
    !receiving data type for boundary extrapolated values at gaussian quadrature points of inter-processor boundaries
@@ -753,16 +761,17 @@ module declaration
    type :: aexchange
       integer :: procid !processor id
       integer :: tot ! total number of elements
-      integer, allocatable, dimension(:) :: whattheyneed !element numbers
+      integer(gid), allocatable, dimension(:) :: whattheyneed !element numbers (global IDs)
       integer, allocatable, dimension(:) :: muchtheyneed !number of elements they need
       integer, allocatable, dimension(:) :: muchineed !number of elements i need
-      integer, allocatable, dimension(:) :: whatineed !element number global
+      integer(gid), allocatable, dimension(:) :: whatineed !element number global
       integer, allocatable, dimension(:) :: sideineed !side that i need
-      integer, allocatable, dimension(:) :: sideineedn, qineed !from which cpu, which gaussian quadrature point order
+      integer(gid), allocatable, dimension(:) :: sideineedn !global ID of my cell on this side
+      integer, allocatable, dimension(:) :: qineed !which gaussian quadrature point order
       integer, allocatable, dimension(:) :: sidetheyneed, qtheyneed !side they need, which gaussian quadrature point order
-      integer, allocatable, dimension(:) :: sidetheyneedn
+      integer(gid), allocatable, dimension(:) :: sidetheyneedn !global ID of their cell on this side
       integer, allocatable, dimension(:) :: localref !local reference
-      integer, allocatable, dimension(:, :) :: nodex
+      integer(gid), allocatable, dimension(:, :) :: nodex !global vertex IDs of the shared face
    end type aexchange
 
    type(aexchange), allocatable, dimension(:) :: diexchanger !receive
@@ -784,10 +793,10 @@ module declaration
    type :: arecex
       integer :: procid !processor id
       integer :: tot
-      integer, allocatable, dimension(:) :: whattheyneed !element numbers
+      integer(gid), allocatable, dimension(:) :: whattheyneed !element numbers (global IDs)
       integer, allocatable, dimension(:) :: muchtheyneed !number of elements they need
       integer, allocatable, dimension(:) :: muchineed !number of elements i need
-      integer, allocatable, dimension(:) :: whatineed !element number global
+      integer(gid), allocatable, dimension(:) :: whatineed !element number global
       integer, allocatable, dimension(:) :: ishape !shape of elements
       integer, allocatable, dimension(:) :: localref !local referencing
       real, allocatable, dimension(:, :) :: centers !barycentres
@@ -803,11 +812,13 @@ module declaration
    type :: aconnx !name of type for the set of elements
       integer :: procid !cpu id
       integer, allocatable, dimension(:) :: howmanyi !how many element i need
-      integer, allocatable, dimension(:) :: retm !how many entries to receive
-      integer, allocatable, dimension(:) :: ret !how many entries to send
+      ! ret/retm carry global cell IDs; whichi/whichthey carry local cell and face
+      ! indices together with global vertex or cell IDs, so all use the global-ID kind.
+      integer(gid), allocatable, dimension(:) :: retm !how many entries to receive
+      integer(gid), allocatable, dimension(:) :: ret !how many entries to send
       integer, allocatable, dimension(:) :: howmanythey !how many element they need
-      integer, allocatable, dimension(:, :) :: whichi !which element i need
-      integer, allocatable, dimension(:, :) :: whichthey !which element they need
+      integer(gid), allocatable, dimension(:, :) :: whichi !which element i need
+      integer(gid), allocatable, dimension(:, :) :: whichthey !which element they need
       real, allocatable, dimension(:, :) :: facx !fac
    end type aconnx
 
@@ -863,7 +874,7 @@ module declaration
    ! (cell, volume quadrature point)
    real, allocatable :: qp_array_qp_weight(:, :)
    integer, allocatable :: inoder4_bct(:, :)
-   integer, allocatable :: inoder4_itor(:)
+   integer(gid), allocatable :: inoder4_itor(:) ! global vertex ID of each local vertex
    real, allocatable :: inoder4_cord(:, :)
 
 !==================== ielem_ ====================
@@ -886,10 +897,10 @@ module declaration
    integer, allocatable :: ielem_idegfree(:) ! (kmaxe)  degrees of freedom for polynomial selected
    integer, allocatable :: ielem_ifca(:) ! (kmaxe)  number of sides
    integer, allocatable :: ielem_ihex(:) ! (kmaxe) local index of each cell
-   integer, allocatable :: ielem_ihexgl(:) ! (kmaxe)  global index of each cell
+   integer(gid), allocatable :: ielem_ihexgl(:) ! (kmaxe)  global index of each cell
    integer, allocatable :: ielem_indexi(:, :) ! (cell, face): indexing for the cells
    integer, allocatable :: ielem_ineigh(:, :) ! (cell, face): neighbours local numbering
-   integer, allocatable :: ielem_ineighg(:, :) ! (cell, face): neighbours global numbering
+   integer(gid), allocatable :: ielem_ineighg(:, :) ! (cell, face): neighbours global numbering
    integer, allocatable :: ielem_ineighb(:, :) ! (cell, face): neighbours cpu index
    integer, allocatable :: ielem_ineighn(:, :) ! (cell, face): neighbours numbering in other cpus
    ! (kmaxe)  specifies if this cell has any side bounded (interior cells get a value of 0, non interior ones get a value of 1)
@@ -902,10 +913,10 @@ module declaration
    integer, allocatable :: ielem_mode(:)
    integer, allocatable :: ielem_mood(:) ! (kmaxe)  mood flag for every element
    integer, allocatable :: ielem_mood_o(:) ! (kmaxe)  mood flag for every element
-   integer, allocatable :: ielem_nodes(:, :) ! (nof_nodes,kmaxe)  nodes index
+   integer(gid), allocatable :: ielem_nodes(:, :) ! (nof_nodes,kmaxe)  nodes index (global IDs during setup, local afterwards)
    ! (nof_faces,face_nodes,kmaxe)  counterclockwise numbering of the nodes for each face
    ! (cell, face, local face node)
-   integer, allocatable :: ielem_nodes_faces(:, :, :)
+   integer(gid), allocatable :: ielem_nodes_faces(:, :, :) ! global vertex IDs during setup, local afterwards
    ! (nof_faces,face_nodes,kmaxe)  counterclockwise numbering of the nodes for each face
    integer, allocatable :: ielem_nodes_faces_v(:, :, :)
    integer, allocatable :: ielem_nodes_neighbours(:, :, :) ! not used  nodes index
@@ -975,8 +986,8 @@ module declaration
    integer, allocatable :: rec_g0(:) !constrained least squares gaussian elimination component
    integer, allocatable :: rec_ihexb(:, :, :) ! (local halo index, stencil, neighbour): cpu that that each cell belongs to
    integer, allocatable :: rec_ihexbc(:, :, :) ! (local halo index, stencil, neighbour): cpu that that each cell belongs to
-   integer, allocatable :: rec_ihexg(:, :, :) ! (cell, stencil, neighbour): global index of cells
-   integer, allocatable :: rec_ihexgc(:, :, :) ! (cell, stencil, neighbour): global index of cells
+   integer(gid), allocatable :: rec_ihexg(:, :, :) ! (cell, stencil, neighbour): global index of cells
+   integer(gid), allocatable :: rec_ihexgc(:, :, :) ! (cell, stencil, neighbour): global index of cells
    integer, allocatable :: rec_ihexl(:, :, :) ! (cell, stencil, neighbour): local index of cells
    integer, allocatable :: rec_ihexlc(:, :, :) ! (cell, stencil, neighbour): local index of cells
    ! (local halo index, stencil, neighbour): internal index from where to take the values from communicated messages
@@ -1083,7 +1094,7 @@ module declaration
    integer, allocatable :: ibound_ibid(:) !indices for the shape, bc code, number, and which face is bounded
    integer, allocatable :: ibound_nibl(:) ! length of ibl(:) for each i
    integer, allocatable :: ibound_nlocal(:) ! length of localn(:)/cpun(:) for each i
-   integer, allocatable :: ibound_ibl(:, :) !bc flag; (max_ibl,   nbound)
+   integer(gid), allocatable :: ibound_ibl(:, :) !boundary face vertices (global IDs during setup); (max_ibl,   nbound)
    integer, allocatable :: ibound_localn(:, :) !local number and cpu for each bounded surface; (max_local, nbound)
    integer, allocatable :: ibound_cpun(:, :) !local number and cpu for each bounded surface; (max_local, nbound)
 

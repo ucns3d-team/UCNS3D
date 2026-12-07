@@ -3,6 +3,7 @@
 module checkpoint_mpi_io
    use mpi
    use iso_c_binding, only: c_char, c_int, c_null_char
+   use gid_kinds, only: gid
    implicit none
    private
    public :: checkpoint_file, checkpoint_begin, checkpoint_transfer, checkpoint_finish
@@ -11,7 +12,8 @@ module checkpoint_mpi_io
    integer, parameter :: max_batch_cells = 262144, max_batch_values = 8388608 ! 64 MiB of real64
    type :: checkpoint_file
       integer :: fh, rank, nvalues, capacity, rounds, local_count
-      integer, allocatable :: order(:), ids(:)
+      integer, allocatable :: order(:)
+      integer(gid), allocatable :: ids(:)
       integer(kind=MPI_OFFSET_KIND) :: header_bytes, file_bytes
       logical :: writing, wide
       character(len=:), allocatable :: name
@@ -58,7 +60,8 @@ contains
       implicit none
       type(checkpoint_file), intent(out) :: cp
       character(len=*), intent(in) :: name
-      integer, intent(in) :: ids(:), width
+      integer(gid), intent(in) :: ids(:)
+      integer, intent(in) :: width
       integer(ck_wide), intent(in) :: total
       integer(kind=MPI_OFFSET_KIND), intent(in) :: header_bytes
       logical, intent(in) :: writing
@@ -173,7 +176,8 @@ contains
       type(checkpoint_file), intent(in) :: cp
       integer, intent(in) :: first, count
       real, intent(inout) :: values(:)
-      integer :: ierr, j, nb, gid, previous, dtype, got, nsend, stat
+      integer :: ierr, j, nb, dtype, got, nsend, stat
+      integer(gid) :: cell_id, previous
       integer :: status(MPI_STATUS_SIZE)
       integer, allocatable :: lengths(:), offsets(:)
       integer(kind=MPI_ADDRESS_KIND), allocatable :: byte_offsets(:)
@@ -187,17 +191,17 @@ contains
          nb = 0
          previous = -1
          do j = first, first + count - 1
-            gid = cp%ids(cp%order(j))
-            if (gid /= previous + 1) then
+            cell_id = cp%ids(cp%order(j))
+            if (cell_id /= previous + 1) then
                nb = nb + 1
                lengths(nb) = cp%nvalues
-               byte_offsets(nb) = (int(gid,MPI_ADDRESS_KIND) - 1_MPI_ADDRESS_KIND) * &
+               byte_offsets(nb) = (int(cell_id,MPI_ADDRESS_KIND) - 1_MPI_ADDRESS_KIND) * &
                   int(cp%nvalues,MPI_ADDRESS_KIND) * 8_MPI_ADDRESS_KIND
                if (.not. cp%wide) offsets(nb) = int(byte_offsets(nb) / 8_MPI_ADDRESS_KIND)
             else
                lengths(nb) = lengths(nb) + cp%nvalues
             end if
-            previous = gid
+            previous = cell_id
          end do
          if (cp%wide) then
             call MPI_Type_create_hindexed(nb, lengths, byte_offsets, MPI_DOUBLE_PRECISION, dtype, ierr)
@@ -247,7 +251,7 @@ contains
 
    subroutine sort_order(ids, order)
       implicit none
-      integer, intent(in) :: ids(:)
+      integer(gid), intent(in) :: ids(:)
       integer, intent(inout) :: order(:)
       integer :: i, last, temp
       logical :: sorted
