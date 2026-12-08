@@ -3599,16 +3599,18 @@ contains
    subroutine muscl(n)
       implicit none
 !> @brief
-!> subroutine for muscl type reconstruction
+!> subroutine for muscl type reconstruction: one loop over all the cells of this process (the cells next to a
+!> physical boundary need no separate loop here, find_bounds handles them through ielem_interior)
       integer, intent(in) :: n
-      integer :: i, ii, iconsidered
+      integer :: i, iconsidered, kmaxe
+
+      kmaxe = xmpielrank(n)
 
 #ifdef xpu
 !$omp target teams distribute parallel do &
 !$omp& private(i, iconsidered) &
-!$omp& firstprivate(n, adda, mood, nof_interior) &
-!$omp& map(alloc: el_int, ielem_full, ielem_mood, ielem_reduce, ielem_troubled) &
-!$omp& private(ii) &
+!$omp& firstprivate(n, adda, mood, kmaxe) &
+!$omp& map(alloc: ielem_full, ielem_mood, ielem_reduce, ielem_troubled) &
 !$omp& map(alloc: adda_filter_strong, adda_filter_weak, dg2fv, gamma_in, halo_offset, ibound_icode, ielem_er) &
 !$omp& map(alloc: ielem_er1, ielem_er1dt, ielem_er1er2, ielem_er2, ielem_er2dt, ielem_ibounds, ielem_idegfree) &
 !$omp& map(alloc: ielem_ifca, ielem_indexi, ielem_ineigh, ielem_ineighb, ielem_interior, ielem_inumneighbours) &
@@ -3620,69 +3622,13 @@ contains
 !$omp& map(alloc: rec_uleft, rec_uleftturb, rec_volume, rg_hzero, rg_molm, solhir, u_c_val, u_ct_val)
 #else
 !$omp do &
-!$omp& private(i, iconsidered, ii)
+!$omp& private(i, iconsidered)
 #endif
-      do ii = 1, nof_interior
+      do i = 1, kmaxe
          block
             real, dimension(1:gpu_max_nvar_total) :: maxvars, aver_vars, sumvars, utmin, utmax
 
-            i = el_int(ii)
             iconsidered = i
-            if (((ielem_troubled(i) .eq. 1) .and. (ielem_reduce(i) .eq. 1)) .or. ((ielem_full(i) .eq. 0) .and. (ielem_troubled(i) &
-               & .eq. 1))) then
-
-               if (mood .eq. 1) then
-                  if (ielem_mood(i) .gt. 0) then
-                     if (adda .eq. 1) call adda_filter(n, iconsidered)
-
-                     call find_bounds(n, iconsidered, maxvars, aver_vars, sumvars, utmin, utmax)
-                     call compute_muscl_reconstruction(n, iconsidered, utmin, utmax)
-                  end if
-
-               else
-
-                  if (adda .eq. 1) call adda_filter(n, iconsidered)
-
-                  call find_bounds(n, iconsidered, maxvars, aver_vars, sumvars, utmin, utmax)
-                  call compute_muscl_reconstruction(n, iconsidered, utmin, utmax)
-
-               end if
-
-            end if
-         end block
-      end do
-#ifdef xpu
-!$omp end target teams distribute parallel do
-#else
-!$omp end do
-#endif
-
-#ifdef xpu
-!$omp target teams distribute parallel do &
-!$omp& private(i, iconsidered) &
-!$omp& firstprivate(n, adda, mood, nof_bounded) &
-!$omp& map(alloc: el_bnd, ielem_full, ielem_mood, ielem_reduce, ielem_troubled) &
-!$omp& private(ii) &
-!$omp& map(alloc: adda_filter_strong, adda_filter_weak, dg2fv, gamma_in, halo_offset, ibound_icode, ielem_er) &
-!$omp& map(alloc: ielem_er1, ielem_er1dt, ielem_er1er2, ielem_er2, ielem_er2dt, ielem_ibounds, ielem_idegfree) &
-!$omp& map(alloc: ielem_ifca, ielem_indexi, ielem_ineigh, ielem_ineighb, ielem_interior, ielem_inumneighbours) &
-!$omp& map(alloc: ielem_iorder, ielem_itotalpoints, ielem_linc, ielem_lwcx2, ielem_minedge, ielem_totvolume) &
-!$omp& map(alloc: ielem_types_faces, ielem_wcx, integ_basis_dg_value, integ_basis_value, integ_basis_valuec, mp_janaf) &
-!$omp& map(alloc: mp_m, mp_pinf, mp_thigh_in, mp_tlow_in, mp_tmid_in, qp_array_qp_weight, qp_array_x, qp_array_y) &
-!$omp& map(alloc: qp_array_z, rec_gradients, rec_gradients2, rec_ihexb, rec_ihexl, rec_ihexn, rec_local, rec_qpoints) &
-!$omp& map(alloc: rec_vpoints, rec_nvpoints) &
-!$omp& map(alloc: rec_uleft, rec_uleftturb, rec_volume, rg_hzero, rg_molm, solhir, u_c_val, u_ct_val)
-#else
-!$omp do &
-!$omp& private(i, iconsidered, ii)
-#endif
-      do ii = 1, nof_bounded
-         block
-            real, dimension(1:gpu_max_nvar_total) :: maxvars, aver_vars, sumvars, utmin, utmax
-
-            i = el_bnd(ii)
-            iconsidered = i
-
             if (((ielem_troubled(i) .eq. 1) .and. (ielem_reduce(i) .eq. 1)) .or. ((ielem_full(i) .eq. 0) .and. (ielem_troubled(i) &
                & .eq. 1))) then
 
