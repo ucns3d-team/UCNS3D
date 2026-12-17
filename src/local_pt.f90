@@ -161,8 +161,8 @@ contains
          diexboundhir(i)%procid = diexchanger(i)%procid
          diexboundhirr(i)%procid = diexchanger(i)%procid
          if (itestcase .le. 3) then
-!         allocate(diexboundhir(i)%facesol(diexchanger(i)%muchineed(1),nof_variables))
-            allocate (diexboundhirr(i)%vertpp(diexchanger(i)%muchineed(1), i_cnt2))
+            ! allocate(diexboundhir(i)%facesol(diexchanger(i)%muchineed,nof_variables))
+            allocate (diexboundhirr(i)%vertpp(diexchanger(i)%muchineed, i_cnt2))
 
          else
 
@@ -174,9 +174,8 @@ contains
                   & passivescalar) * 2)
             end if
 
-!             allocate(diexboundhir(i)%facesol(diexchanger(i)%muchineed(1),i_cnt))
-
-            allocate (diexboundhirr(i)%vertpp(diexchanger(i)%muchineed(1), i_cnt2))
+            ! allocate(diexboundhir(i)%facesol(diexchanger(i)%muchineed,i_cnt))
+            allocate (diexboundhirr(i)%vertpp(diexchanger(i)%muchineed, i_cnt2))
          end if
 
 !         diexboundhir(i)%facesol(:,:)=0.00
@@ -207,9 +206,8 @@ contains
          diexboundhis(i)%procid = diexchanges(i)%procid
          diexboundhiss(i)%procid = diexchanges(i)%procid
          if (itestcase .le. 3) then
-!         allocate(diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed(1),nof_variables))
-
-            allocate (diexboundhiss(i)%vertpp(diexchanges(i)%muchtheyneed(1), i_cnt2))
+            ! allocate(diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed,nof_variables))
+            allocate (diexboundhiss(i)%vertpp(diexchanges(i)%muchtheyneed, i_cnt2))
 
          else
 
@@ -219,9 +217,8 @@ contains
                i_cnt = (nof_variables + turbulenceequations + passivescalar) + ((3 + turbulenceequations + passivescalar) * 2)
 
             end if
-!             allocate(diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed(1),i_cnt))
-
-            allocate (diexboundhiss(i)%vertpp(diexchanges(i)%muchtheyneed(1), i_cnt2))
+            ! allocate(diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed,i_cnt))
+            allocate (diexboundhiss(i)%vertpp(diexchanges(i)%muchtheyneed, i_cnt2))
          end if
 
 !         diexboundhis(i)%facesol(:,:)=0.00
@@ -335,15 +332,15 @@ contains
       do i = 1, indl
 
          if (itestcase .le. 3) then
-            allocate (diexboundhir(i)%facesol(diexchanger(i)%muchineed(1), nof_variables))
-            !         allocate(diexboundhirr(i)%vertpp(diexchanger(i)%muchineed(1),i_cnt2))
+            allocate (diexboundhir(i)%facesol(diexchanger(i)%muchineed, nof_variables))
+            !         allocate(diexboundhirr(i)%vertpp(diexchanger(i)%muchineed,i_cnt2))
 
             if (dg == 1) then
-               allocate (diexboundhir(i)%facesol_dg(diexchanger(i)%muchineed(1), nof_variables))
+               allocate (diexboundhir(i)%facesol_dg(diexchanger(i)%muchineed, nof_variables))
             end if
 
             if (mood .eq. 1) then
-               allocate (diexboundhir(i)%facesol_m(diexchanger(i)%muchineed(1), 1))
+               allocate (diexboundhir(i)%facesol_m(diexchanger(i)%muchineed, 1))
             end if
 
          else
@@ -356,9 +353,9 @@ contains
                   & passivescalar) * 2)
             end if
 
-            allocate (diexboundhir(i)%facesol(diexchanger(i)%muchineed(1), i_cnt))
+            allocate (diexboundhir(i)%facesol(diexchanger(i)%muchineed, i_cnt))
             if (dg == 1) then
-               allocate (diexboundhir(i)%facesol_dg(diexchanger(i)%muchineed(1), i_cnt))
+               allocate (diexboundhir(i)%facesol_dg(diexchanger(i)%muchineed, i_cnt))
             end if
 
          end if
@@ -373,14 +370,14 @@ contains
 
       do i = 1, tndl
          if (itestcase .le. 3) then
-            allocate (diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed(1), nof_variables))
+            allocate (diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed, nof_variables))
 
             if (dg == 1) then
-               allocate (diexboundhis(i)%facesol_dg(diexchanges(i)%muchtheyneed(1), nof_variables))
+               allocate (diexboundhis(i)%facesol_dg(diexchanges(i)%muchtheyneed, nof_variables))
             end if
 
             if (mood .eq. 1) then
-               allocate (diexboundhis(i)%facesol_m(diexchanges(i)%muchtheyneed(1), 1))
+               allocate (diexboundhis(i)%facesol_m(diexchanges(i)%muchtheyneed, 1))
             end if
 
          else
@@ -393,7 +390,7 @@ contains
                   & passivescalar) * 2)
 
             end if
-            allocate (diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed(1), i_cnt))
+            allocate (diexboundhis(i)%facesol(diexchanges(i)%muchtheyneed, i_cnt))
 
             if (dg == 1) then
                allocate (diexboundhis(i)%facesol_dg(diexchanges(i)%muchtheyneed(1), i_cnt))
@@ -445,18 +442,13 @@ contains
          do j = 1, indl
             do i = 1, tndl
                if (diexchanger(j)%procid .eq. diexchanges(i)%procid) then
-                  do k = 1, diexchanges(i)%muchtheyneed(1)
-
-!
+                  do k = 1, diexchanges(i)%muchtheyneed
                      if (ielem_types_faces((diexchanges(i)%localref(k)), diexchanges(i)%sidetheyneed(k)) .eq. 5) then
                         ixf4 = 4
                      else
                         ixf4 = 3
                      end if
-!
-                     diexboundhiss(i)%vertpp(k, 1:ixf4) = ielem_nodes_faces((diexchanges(i)%localref(k)), &
-                        & diexchanges(i)%sidetheyneed(k), 1:ixf4)
-
+                     diexboundhiss(i)%vertpp(k, 1:ixf4) = ielem_nodes_faces((diexchanges(i)%localref(k)), diexchanges(i)%sidetheyneed(k), 1:ixf4)
                   end do
                end if
             end do
@@ -468,10 +460,10 @@ contains
             do j = 1, tndl
                if (diexchanger(k)%procid .eq. diexchanges(j)%procid) then
 
-                  call mpi_sendrecv(diexboundhiss(j)%vertpp(1:diexchanges(j)%muchtheyneed(1), 1:i_cnt2) &
-                     & , diexchanges(j)%muchtheyneed(1) * i_cnt2, gid_mpi, diexchanges(j)%procid, &
-                     & diexchanges(j)%procid, diexboundhirr(k)%vertpp(1:diexchanger(k)%muchineed(1), 1:i_cnt2), &
-                     & diexchanger(k)%muchineed(1) * i_cnt2, gid_mpi, diexchanges(j)%procid, &
+                  call mpi_sendrecv(diexboundhiss(j)%vertpp(1:diexchanges(j)%muchtheyneed, 1:i_cnt2) &
+                     & , diexchanges(j)%muchtheyneed * i_cnt2, gid_mpi, diexchanges(j)%procid, &
+                     & diexchanges(j)%procid, diexboundhirr(k)%vertpp(1:diexchanger(k)%muchineed, 1:i_cnt2), &
+                     & diexchanger(k)%muchineed * i_cnt2, gid_mpi, diexchanges(j)%procid, &
                      & icpuid, mpi_comm_world, status, ierror)
                end if
             end do
@@ -523,7 +515,7 @@ contains
          do j = 1, indl
             do i = 1, tndl
                if (diexchanger(j)%procid .eq. diexchanges(i)%procid) then
-                  do k = 1, diexchanges(i)%muchtheyneed(1)
+                  do k = 1, diexchanges(i)%muchtheyneed
 
                      ixf4 = 2
 
@@ -537,10 +529,10 @@ contains
          do k = 1, indl
             do j = 1, tndl
                if (diexboundhirr(k)%procid .eq. diexboundhiss(j)%procid) then
-                  call mpi_sendrecv(diexboundhiss(j)%vertpp(1:diexchanges(j)%muchtheyneed(1), 1:i_cnt2) &
-                     & , diexchanges(j)%muchtheyneed(1) * i_cnt2, gid_mpi, diexboundhiss(j)%procid, &
-                     & icpuid, diexboundhirr(k)%vertpp(1:diexchanger(k)%muchineed(1), 1:i_cnt2), &
-                     & diexchanger(k)%muchineed(1) * i_cnt2, gid_mpi, diexboundhirr(k)%procid, &
+                  call mpi_sendrecv(diexboundhiss(j)%vertpp(1:diexchanges(j)%muchtheyneed, 1:i_cnt2) &
+                     & , diexchanges(j)%muchtheyneed * i_cnt2, gid_mpi, diexboundhiss(j)%procid, &
+                     & icpuid, diexboundhirr(k)%vertpp(1:diexchanger(k)%muchineed, 1:i_cnt2), &
+                     & diexchanger(k)%muchineed * i_cnt2, gid_mpi, diexboundhirr(k)%procid, &
                      & diexboundhirr(k)%procid, mpi_comm_world, status, ierror)
                end if
             end do
@@ -625,7 +617,7 @@ contains
       do i = 1, indl
          diexboundhiri(i)%procid = diexchanger(i)%procid
 
-         allocate (diexboundhiri(i)%facesol(diexchanger(i)%muchineed(1), i_cnt))
+         allocate (diexboundhiri(i)%facesol(diexchanger(i)%muchineed, i_cnt))
          diexboundhiri(i)%facesol(:, :) = 0.00
 
       end do
@@ -633,7 +625,7 @@ contains
       do i = 1, tndl
          diexboundhisi(i)%procid = diexchanges(i)%procid
 
-         allocate (diexboundhisi(i)%facesol(diexchanges(i)%muchtheyneed(1), i_cnt))
+         allocate (diexboundhisi(i)%facesol(diexchanges(i)%muchtheyneed, i_cnt))
 
          diexboundhisi(i)%facesol(:, :) = 0.00
 

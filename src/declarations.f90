@@ -762,8 +762,8 @@ module declaration
       integer :: procid !processor id
       integer :: tot ! total number of elements
       integer(gid), allocatable, dimension(:) :: whattheyneed !element numbers (global IDs)
-      integer, allocatable, dimension(:) :: muchtheyneed !number of elements they need
-      integer, allocatable, dimension(:) :: muchineed !number of elements i need
+      integer :: muchtheyneed !number of elements they need
+      integer :: muchineed !number of elements i need
       integer(gid), allocatable, dimension(:) :: whatineed !element number global
       integer, allocatable, dimension(:) :: sideineed !side that i need
       integer(gid), allocatable, dimension(:) :: sideineedn !global ID of my cell on this side

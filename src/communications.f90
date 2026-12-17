@@ -110,8 +110,8 @@ contains
          do ix1 = 1, tneedt
 ! Entries from different peers cannot match any of the assignments below.
             if (diexchanger(k)%procid /= diexchanges(ix1)%procid) cycle
-            do e = 1, diexchanger(k)%muchineed(1)
-               do ix2 = 1, diexchanges(ix1)%muchtheyneed(1)
+            do e = 1, diexchanger(k)%muchineed
+               do ix2 = 1, diexchanges(ix1)%muchtheyneed
 
                   if ((diexchanges1(ix1)%whattheyneed(ix2) .eq. diexchanger1(k)%sideineedn(e)) .and. &
                      & (diexchanges1(ix1)%sidetheyneedn(ix2) .eq. diexchanger1(k)%whatineed(e))) then !if 1
@@ -223,20 +223,20 @@ contains
 ! dsolchanges(:)=0
       do i = 1, ineedt
          dsolchanger(i)%procid = diexchanger(i)%procid
-         allocate (dsolchanger(i)%centres(diexchanger(i)%muchineed(1), dims))
+         allocate (dsolchanger(i)%centres(diexchanger(i)%muchineed, dims))
 
          dsolchanger(i)%centres(:, :) = 0.0
 
-         allocate (dsolchanger(i)%sol(diexchanger(i)%muchineed(1), nof_variables + turbulenceequations + passivescalar))
+         allocate (dsolchanger(i)%sol(diexchanger(i)%muchineed, nof_variables + turbulenceequations + passivescalar))
          dsolchanger(i)%sol(:, :) = 0.00
       end do
       do i = 1, tneedt
          dsolchanges(i)%procid = diexchanges(i)%procid
-         allocate (dsolchanges(i)%centres(diexchanges(i)%muchtheyneed(1), dims))
+         allocate (dsolchanges(i)%centres(diexchanges(i)%muchtheyneed, dims))
 
          dsolchanges(i)%centres(:, :) = 0.00
 
-         allocate (dsolchanges(i)%sol(diexchanges(i)%muchtheyneed(1), nof_variables + turbulenceequations + passivescalar))
+         allocate (dsolchanges(i)%sol(diexchanges(i)%muchtheyneed, nof_variables + turbulenceequations + passivescalar))
          dsolchanges(i)%sol(:, :) = 0.00
       end do
 
@@ -244,7 +244,7 @@ contains
 
 !-------------------for debugging only -----------------------------------------!
       do i = 1, tneedt
-         do k = 1, diexchanges(i)%muchtheyneed(1)
+         do k = 1, diexchanges(i)%muchtheyneed
             j = diexchanges(i)%localref(k)
             if (dimensiona .eq. 3) then
                call compute_centre3d(j, cords)
@@ -259,10 +259,10 @@ contains
       do i = 1, ineedt
          do k = 1, tneedt
             if (dsolchanger(i)%procid .eq. dsolchanges(k)%procid) then
-               call mpi_sendrecv(dsolchanges(k)%centres(1:diexchanges(k)%muchtheyneed(1), 1:dims), &
-                  & diexchanges(k)%muchtheyneed(1) * dims, mpi_double_precision, dsolchanger(i)%procid, &
-                  & dsolchanges(k)%procid, dsolchanger(i)%centres(1:diexchanger(i)%muchineed(1), 1:dims), &
-                  & diexchanger(i)%muchineed(1) * dims, mpi_double_precision, &
+               call mpi_sendrecv(dsolchanges(k)%centres(1:diexchanges(k)%muchtheyneed, 1:dims), &
+                  & diexchanges(k)%muchtheyneed * dims, mpi_double_precision, dsolchanger(i)%procid, &
+                  & dsolchanges(k)%procid, dsolchanger(i)%centres(1:diexchanger(i)%muchineed, 1:dims), &
+                  & diexchanger(i)%muchineed * dims, mpi_double_precision, &
                   & dsolchanger(i)%procid, icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -307,7 +307,7 @@ contains
       end type alistgog
       type(aliststencils), allocatable, dimension(:) :: diliststen
       type(alistgog), allocatable, dimension(:) :: dilistgog, dilistside, dilistglo, dilistq
-      integer :: howmany, itee, source, tag, cpuidrec, icpuid, ixflag, iteedum, iavc, iavt
+      integer :: howmany, itee, source, tag, cpuidrec, icpuid, ixflag, iteedum, iavc, iavt, howmany1
       integer, dimension(1:1) :: rumts, sumts
       real, dimension(1:1) :: dumts
       integer :: stencounter, stencounter2, stensame, iiflag, tempsten2, iiflag2, kxk, ix, icx, icf, ifdn, ifdn2, INDEX_INT
@@ -445,12 +445,15 @@ contains
       end do
 
       sendwh(:) = 0
-      allocate (diexchanger(howmany))
-      allocate (diexchanger1(howmany))
-!         diexchanger(:)=0
+      howmany1 = max(1,howmany)
+      allocate (diexchanger(howmany1))
+      allocate (diexchanger1(howmany1))
+      diexchanger(:)%muchineed = 0
+      diexchanger1(:)%muchineed = 0
       diexchanger(:)%tot = howmany
       diexchanger1(:)%tot = howmany
 
+      diexchanger(1)%procid = N
       kk = 0
       do k = 0, isize - 1
          if (listofpr(k) .gt. 0) then
@@ -461,37 +464,31 @@ contains
 
       do i = 1, howmany
          if (diexchanger(i)%procid .ne. n) then
-            allocate (diexchanger(i)%muchineed(1))
-            diexchanger(i)%muchineed(:) = 0
-            diexchanger(i)%muchineed(1) = listofpr(diexchanger(i)%procid)
-            allocate (diexchanger1(i)%whatineed(diexchanger(i)%muchineed(1))) !element number global
-            allocate (diexchanger1(i)%localref(diexchanger(i)%muchineed(1)))
-            allocate (diexchanger1(i)%sideineed(diexchanger(i)%muchineed(1)))
-            allocate (diexchanger1(i)%nodex(diexchanger(i)%muchineed(1), ifdn))
-            allocate (diexchanger1(i)%qineed(diexchanger(i)%muchineed(1)))
-            allocate (diexchanger1(i)%sideineedn(diexchanger(i)%muchineed(1)))
-!                 allocate(diexchanger1(i)%qineed(diexchanger(i)%muchineed(1)))
+            diexchanger(i)%muchineed = listofpr(diexchanger(i)%procid)
+            allocate (diexchanger1(i)%whatineed(diexchanger(i)%muchineed)) !element number global
+            allocate (diexchanger1(i)%localref(diexchanger(i)%muchineed))
+            allocate (diexchanger1(i)%sideineed(diexchanger(i)%muchineed))
+            allocate (diexchanger1(i)%nodex(diexchanger(i)%muchineed, ifdn))
+            allocate (diexchanger1(i)%qineed(diexchanger(i)%muchineed))
+            allocate (diexchanger1(i)%sideineedn(diexchanger(i)%muchineed))
+            ! allocate(diexchanger1(i)%qineed(diexchanger(i)%muchineed))
             diexchanger1(i)%whatineed(:) = 0 !element number global
             diexchanger1(i)%localref(:) = 0
             diexchanger1(i)%sideineed(:) = 0; diexchanger1(i)%nodex(:, :) = 0
             diexchanger1(i)%sideineedn(:) = 0
             diexchanger1(i)%qineed(:) = 0
-
          end if
       end do
+
       tempint = 0
-!
       do i = 1, howmany
          if (diexchanger(i)%procid .ne. n) then
             tempint = tempint + 1
             if (diexchanger(i)%procid .eq. dilistgog(tempint)%procid) then
                diexchanger1(i)%whatineed(:) = dilistgog(tempint)%globarray(:)
                diexchanger1(i)%sideineedn(:) = dilistglo(tempint)%globarray(:)
-               diexchanger1(i)%nodex(1:diexchanger(i)%muchineed(1), &
-                  & 1:ifdn) = dilistside(tempint)%nodex(1:diexchanger(i)%muchineed(1), 1:ifdn)
-               diexchanger1(i)%qineed(1:diexchanger(i)%muchineed(1)) = &
-                  & int(dilistq(tempint)%globarray(1:diexchanger(i)%muchineed(1)))
-
+               diexchanger1(i)%nodex(1:diexchanger(i)%muchineed, 1:ifdn) = dilistside(tempint)%nodex(1:diexchanger(i)%muchineed, 1:ifdn)
+               diexchanger1(i)%qineed(1:diexchanger(i)%muchineed) = int(dilistq(tempint)%globarray(1:diexchanger(i)%muchineed))
             end if
          end if
       end do
@@ -500,7 +497,7 @@ contains
       icpuid = n
       do i = 1, howmany
          if (diexchanger(i)%procid .ne. n) then
-            call mpi_sendrecv(diexchanger(i)%muchineed(1), 1, mpi_integer, diexchanger(i)%procid, diexchanger(i)%procid, &
+            call mpi_sendrecv(diexchanger(i)%muchineed, 1, mpi_integer, diexchanger(i)%procid, diexchanger(i)%procid, &
                & itee, 1, mpi_integer, diexchanger(i)%procid, icpuid, mpi_comm_world, status, ierror)
             sendwh(diexchanger(i)%procid) = itee
          end if
@@ -513,27 +510,26 @@ contains
          end if
       end do
 
-!
-      allocate (diexchanges(temp2))
-      allocate (diexchanges1(temp2))
-!         diexchanges(:)=0
+      howmany1 = max(1,temp2)
+      allocate (diexchanges(howmany1))
+      allocate (diexchanges1(howmany1))
+      ! diexchanges(:)=0
       diexchanges(:)%tot = temp2
+      diexchanges(:)%muchtheyneed = 0
       kk = 0
       do i = 0, isize - 1
          if (sendwh(i) .gt. 0) then
             kk = kk + 1
             diexchanges(kk)%procid = i
-            allocate (diexchanges(kk)%muchtheyneed(1))
-            diexchanges(kk)%muchtheyneed(:) = 0
-            diexchanges(kk)%muchtheyneed(1) = sendwh(i)
-            allocate (diexchanges1(kk)%whattheyneed(diexchanges(kk)%muchtheyneed(1)))
-            allocate (diexchanges(kk)%localref(diexchanges(kk)%muchtheyneed(1)))
-            allocate (diexchanges(kk)%sidetheyneed(diexchanges(kk)%muchtheyneed(1)))
+            diexchanges(kk)%muchtheyneed = sendwh(i)
+            allocate (diexchanges1(kk)%whattheyneed(diexchanges(kk)%muchtheyneed))
+            allocate (diexchanges(kk)%localref(diexchanges(kk)%muchtheyneed))
+            allocate (diexchanges(kk)%sidetheyneed(diexchanges(kk)%muchtheyneed))
 
-            allocate (diexchanges1(kk)%sidetheyneedn(diexchanges(kk)%muchtheyneed(1)))
-            allocate (diexchanges1(kk)%nodex(diexchanges(kk)%muchtheyneed(1), ifdn))
-            allocate (diexchanges1(kk)%qtheyneed(diexchanges(kk)%muchtheyneed(1)))
-            allocate (diexchanges(kk)%qtheyneed(diexchanges(kk)%muchtheyneed(1)))
+            allocate (diexchanges1(kk)%sidetheyneedn(diexchanges(kk)%muchtheyneed))
+            allocate (diexchanges1(kk)%nodex(diexchanges(kk)%muchtheyneed, ifdn))
+            allocate (diexchanges1(kk)%qtheyneed(diexchanges(kk)%muchtheyneed))
+            allocate (diexchanges(kk)%qtheyneed(diexchanges(kk)%muchtheyneed))
             diexchanges1(kk)%whattheyneed(:) = 0
             diexchanges(kk)%localref(:) = 0
             diexchanges(kk)%sidetheyneed(:) = 0
@@ -542,24 +538,23 @@ contains
             diexchanges(kk)%qtheyneed(:) = 0
          end if
       end do
-!
+
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanges(k)%procid .eq. dilistside(i)%procid) then
                diexchanges(k)%sidetheyneed(:) = int(dilistside(i)%globarray(:))
-!                  diexchanges(k)%qtheyneed(:)=dilistq(i)%globarray(:)
+               ! diexchanges(k)%qtheyneed(:)=dilistq(i)%globarray(:)
             end if
          end do
       end do
       call mpi_barrier(mpi_comm_world, ierror)
-
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
-               call mpi_sendrecv(diexchanger1(i)%whatineed(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), gid_mpi, diexchanger(i)%procid, &
-                  & diexchanger(i)%procid, diexchanges1(k)%whattheyneed(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), gid_mpi, diexchanger(i)%procid, &
+               call mpi_sendrecv(diexchanger1(i)%whatineed(1:diexchanger(i)%muchineed), &
+                  & diexchanger(i)%muchineed, gid_mpi, diexchanger(i)%procid, &
+                  & diexchanger(i)%procid, diexchanges1(k)%whattheyneed(1:diexchanges(k)%muchtheyneed), &
+                  & diexchanges(k)%muchtheyneed, gid_mpi, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -567,10 +562,10 @@ contains
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
-               call mpi_sendrecv(diexchanger1(i)%nodex(1:diexchanger(i)%muchineed(1), 1:ifdn), &
-                  & diexchanger(i)%muchineed(1) * ifdn, gid_mpi, diexchanger(i)%procid, &
-                  & diexchanger(i)%procid, diexchanges1(k)%nodex(1:diexchanges(k)%muchtheyneed(1), 1:ifdn), &
-                  & diexchanges(k)%muchtheyneed(1) * ifdn, gid_mpi, diexchanger(i)%procid, &
+               call mpi_sendrecv(diexchanger1(i)%nodex(1:diexchanger(i)%muchineed, 1:ifdn), &
+                  & diexchanger(i)%muchineed * ifdn, gid_mpi, diexchanger(i)%procid, &
+                  & diexchanger(i)%procid, diexchanges1(k)%nodex(1:diexchanges(k)%muchtheyneed, 1:ifdn), &
+                  & diexchanges(k)%muchtheyneed * ifdn, gid_mpi, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -578,13 +573,13 @@ contains
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
-               call mpi_sendrecv(diexchanger1(i)%qineed(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), mpi_integer, diexchanger(i)%procid, &
-                  & diexchanger(i)%procid, diexchanges1(k)%qtheyneed(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), mpi_integer, diexchanger(i)%procid, &
+               call mpi_sendrecv(diexchanger1(i)%qineed(1:diexchanger(i)%muchineed), &
+                  & diexchanger(i)%muchineed, mpi_integer, diexchanger(i)%procid, &
+                  & diexchanger(i)%procid, diexchanges1(k)%qtheyneed(1:diexchanges(k)%muchtheyneed), &
+                  & diexchanges(k)%muchtheyneed, mpi_integer, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
-               diexchanges(k)%qtheyneed(1:diexchanges(k)%muchtheyneed(1)) = &
-                  & diexchanges1(k)%qtheyneed(1:diexchanges(k)%muchtheyneed(1))
+               diexchanges(k)%qtheyneed(1:diexchanges(k)%muchtheyneed) = &
+                  & diexchanges1(k)%qtheyneed(1:diexchanges(k)%muchtheyneed)
 
             end if
          end do
@@ -594,10 +589,10 @@ contains
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
-               call mpi_sendrecv(diexchanger1(i)%sideineedn(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), gid_mpi, diexchanger(i)%procid, &
-                  & diexchanger(i)%procid, diexchanges1(k)%sidetheyneedn(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), gid_mpi, diexchanger(i)%procid, &
+               call mpi_sendrecv(diexchanger1(i)%sideineedn(1:diexchanger(i)%muchineed), &
+                  & diexchanger(i)%muchineed, gid_mpi, diexchanger(i)%procid, &
+                  & diexchanger(i)%procid, diexchanges1(k)%sidetheyneedn(1:diexchanges(k)%muchtheyneed), &
+                  & diexchanges(k)%muchtheyneed, gid_mpi, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -607,10 +602,10 @@ contains
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
-               call mpi_sendrecv(diexchanges(k)%sidetheyneed(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), mpi_integer, diexchanges(k)%procid, &
-                  & diexchanges(k)%procid, diexchanger1(i)%sideineed(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), mpi_integer, diexchanges(k)%procid, &
+               call mpi_sendrecv(diexchanges(k)%sidetheyneed(1:diexchanges(k)%muchtheyneed), &
+                  & diexchanges(k)%muchtheyneed, mpi_integer, diexchanges(k)%procid, &
+                  & diexchanges(k)%procid, diexchanger1(i)%sideineed(1:diexchanger(i)%muchineed), &
+                  & diexchanger(i)%muchineed, mpi_integer, diexchanges(k)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
 
             end if
@@ -621,8 +616,7 @@ contains
 
       deallocate (dilistside, dilistq)
       do i = 1, temp2
-         do k = 1, diexchanges(i)%muchtheyneed(1)
-
+         do k = 1, diexchanges(i)%muchtheyneed
             if (cell_owner(diexchanges1(i)%whattheyneed(k)) .eq. n) then
 
                diexchanges(i)%localref(k) = cell_index(diexchanges1(i)%whattheyneed(k))
@@ -633,10 +627,10 @@ contains
       do i = 1, howmany
          do k = 1, temp2
             if (diexchanger(i)%procid .eq. diexchanges(k)%procid) then
-               call mpi_sendrecv(diexchanges(k)%localref(1:diexchanges(k)%muchtheyneed(1)), &
-                  & diexchanges(k)%muchtheyneed(1), mpi_integer, diexchanges(k)%procid, &
-                  & diexchanges(k)%procid, diexchanger1(i)%localref(1:diexchanger(i)%muchineed(1)), &
-                  & diexchanger(i)%muchineed(1), mpi_integer, diexchanger(i)%procid, &
+               call mpi_sendrecv(diexchanges(k)%localref(1:diexchanges(k)%muchtheyneed), &
+                  & diexchanges(k)%muchtheyneed, mpi_integer, diexchanges(k)%procid, &
+                  & diexchanges(k)%procid, diexchanger1(i)%localref(1:diexchanger(i)%muchineed), &
+                  & diexchanger(i)%muchineed, mpi_integer, diexchanger(i)%procid, &
                   & icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -771,10 +765,11 @@ contains
                end if
             end if
          end do
-         allocate (direcexr(ix))
-         allocate (direcexr1(ix))
-!         direcexr(:)=0
-         direcexr(:)%tot = 0
+         howmany1 = max(1,ix)
+         allocate (direcexr(howmany1))
+         allocate (direcexr1(howmany1))
+         ! direcexr(:)=0
+         direcexr(:)%procid = N
          direcexr(:)%tot = ix
          icx = 0
          do i = 0, isize - 1
@@ -831,10 +826,12 @@ contains
          end do
 
          call mpi_barrier(mpi_comm_world, ierror)
-         allocate (direcexs(temp2))
-         allocate (direcexs1(temp2))
-!         direcexs(:)=0
+         howmany1 = max(1,temp2)
+         allocate (direcexs(howmany1))
+         allocate (direcexs1(howmany1))
+         ! direcexs(:)=0
          direcexs(:)%tot = temp2
+         direcexs(:)%procid = N
          kk = 0
 
          do i = 0, isize - 1
@@ -1010,7 +1007,7 @@ contains
       if ((turbulence .gt. 0) .or. (passivescalar .gt. 0)) then
 !$omp do
          do i = 1, tneedt
-            do k = 1, diexchanges(i)%muchtheyneed(1)
+            do k = 1, diexchanges(i)%muchtheyneed
                dsolchanges(i)%sol(k, 1:nof_variables) = u_c_val(diexchanges(i)%localref(k), 1, 1:nof_variables)
                dsolchanges(i)%sol(k, nof_variables + 1:nof_variables + turbulenceequations + passivescalar) = &
                   & u_ct_val(diexchanges(i)%localref(k), 1, 1:turbulenceequations + passivescalar)
@@ -1021,7 +1018,7 @@ contains
       else
 !$omp do
          do i = 1, tneedt
-            do k = 1, diexchanges(i)%muchtheyneed(1)
+            do k = 1, diexchanges(i)%muchtheyneed
                dsolchanges(i)%sol(k, 1:nof_variables) = u_c_val(diexchanges(i)%localref(k), 1, 1:nof_variables)
             end do
          end do
@@ -1034,10 +1031,10 @@ contains
       do i = 1, ineedt
          do k = 1, tneedt
             if (dsolchanger(i)%procid .eq. dsolchanges(k)%procid) then
-               call mpi_sendrecv(dsolchanges(k)%sol(1:diexchanges(k)%muchtheyneed(1), 1:itest), &
-                  & diexchanges(k)%muchtheyneed(1) * itest, mpi_double_precision, dsolchanger(i)%procid, &
-                  & dsolchanges(k)%procid, dsolchanger(i)%sol(1:diexchanger(i)%muchineed(1), 1:itest), &
-                  & diexchanger(i)%muchineed(1) * itest, mpi_double_precision, &
+               call mpi_sendrecv(dsolchanges(k)%sol(1:diexchanges(k)%muchtheyneed, 1:itest), &
+                  & diexchanges(k)%muchtheyneed * itest, mpi_double_precision, dsolchanger(i)%procid, &
+                  & dsolchanges(k)%procid, dsolchanger(i)%sol(1:diexchanger(i)%muchineed, 1:itest), &
+                  & diexchanger(i)%muchineed * itest, mpi_double_precision, &
                   & dsolchanger(i)%procid, icpuid, mpi_comm_world, status, ierror)
             end if
          end do
@@ -3266,22 +3263,27 @@ contains
          halos_proc(i) = direcexs(i)%procid
       end do
 
-      halo_offset(1) = 1 !start computing the entries for each one of them
-
-      do j = 2, ineedhalo
-         halo_offset(j) = halo_offset(j - 1) + halo_len(j - 1)
-!    write(140+n,*)"receive offset",halo_offset(j)
+      halo_total = 0
+      do j = 1, ineedhalo
+         if (j == 1) then
+            halo_offset(j) = 1 !start computing the entries for each one of them
+         else
+            halo_offset(j) = halo_offset(j - 1) + halo_len(j - 1)
+            ! write(140+n,*)"receive offset",halo_offset(j)
+         end if
+         halo_total = halo_total + halo_len(j)
       end do
 
-      halos_offset(1) = 1 !start computing the entries for each one of them
-
-      do j = 2, ineedhalos
-         halos_offset(j) = halos_offset(j - 1) + halos_len(j - 1)
-!    write(140+n,*)"send offset",halos_offset(j)
+      halos_total = 0
+      do j = 1, ineedhalos
+         if (j == 1) then
+            halos_offset(j) = 1 !start computing the entries for each one of them
+         else
+            halos_offset(j) = halos_offset(j - 1) + halos_len(j - 1)
+            ! write(140+n,*)"send offset",halos_offset(j)
+         end if
+         halos_total = halos_total + halos_len(j)
       end do
-
-      halo_total = halo_offset(ineedhalo) + halo_len(ineedhalo) - 1
-      halos_total = halos_offset(ineedhalos) + halos_len(ineedhalos) - 1
 
       allocate (solhir(halo_total, 1:ilength1)); solhir = zero
       allocate (solhis(halos_total, 1:ilength1)); solhis = zero
@@ -3308,29 +3310,34 @@ contains
       allocate (bounds_len(ineedbounds), bounds_offset(ineedbounds), bounds_proc(ineedbounds))
 
       do i = 1, ineedbound
-         bound_len(i) = diexchanger(i)%muchineed(1)
+         bound_len(i) = diexchanger(i)%muchineed
          bound_proc(i) = diexchanger(i)%procid
       end do
 
       do i = 1, ineedbounds
-         bounds_len(i) = diexchanges(i)%muchtheyneed(1)
+         bounds_len(i) = diexchanges(i)%muchtheyneed
          bounds_proc(i) = diexchanges(i)%procid
       end do
 
-      bound_offset(1) = 1
-      do j = 2, ineedbound
-         bound_offset(j) = bound_offset(j - 1) + bound_len(j - 1)
+      bound_total = 0
+      do j = 1, ineedbound
+         if (j == 1) then
+            bound_offset(j) = 1
+         else
+            bound_offset(j) = bound_offset(j - 1) + bound_len(j - 1)
+         end if
+         bound_total = bound_total + bound_len(j)
       end do
 
-      bound_total = bound_offset(ineedbound) + bound_len(ineedbound) - 1
-
-      bounds_offset(1) = 1
-      do j = 2, ineedbounds
-         bounds_offset(j) = bounds_offset(j - 1) + bounds_len(j - 1)
+      bounds_total = 0
+      do j = 1, ineedbounds
+         if (j == 1) then
+            bounds_offset(j) = 1
+         else
+            bounds_offset(j) = bounds_offset(j - 1) + bounds_len(j - 1)
+         end if
+         bounds_total = bounds_total + bounds_len(j)
       end do
-
-      bound_total = bound_offset(ineedbound) + bound_len(ineedbound) - 1
-      bounds_total = bounds_offset(ineedbounds) + bounds_len(ineedbounds) - 1
 
       allocate (need_side(bounds_total), need_q(bounds_total), need_loc(bounds_total))
 
@@ -3384,6 +3391,6 @@ contains
       if (allocated(diexchanger)) deallocate (diexchanger)
       if (allocated(diexchanges)) deallocate (diexchanges)
 
-   end subroutine
+   end subroutine flat_comm
 
 end module communications

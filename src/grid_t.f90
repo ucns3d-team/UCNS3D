@@ -2394,6 +2394,7 @@ contains
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 25
       case (5)
 
          a = 0.00
@@ -2415,14 +2416,13 @@ contains
          count1 = 0
          do ii = 1, 5
             do ij = 1, 5
-
                count1 = count1 + 1
                vvr1(count1) = vvnpox(ii); vvr2(count1) = vvnpoy(ij)
                vvwg(count1) = (vvwpox(ii) * vvwpox(ij))
-
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 36
       case (6, 7, 8, 9)
 
          a = 0.6612093864662645
@@ -2446,14 +2446,14 @@ contains
          count1 = 0
          do ii = 1, 6
             do ij = 1, 6
-
                count1 = count1 + 1
                vvr1(count1) = vvnpox(ii); vvr2(count1) = vvnpoy(ij)
                vvwg(count1) = vvwpox(ii) * vvwpox(ij)
-
             end do
          end do
-
+#endif
+#endif
+#endif
       end select
       qpoints(:, :) = 0.00
 
@@ -2557,6 +2557,7 @@ contains
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 16
       case (4)
          a = -0.3399810435848563
          b = 0.3399810435848563
@@ -2575,16 +2576,14 @@ contains
          count1 = 0
          do ii = 1, 4
             do ij = 1, 4
-
                count1 = count1 + 1
                vvr1(count1) = vvnpox(ii); vvr2(count1) = vvnpoy(ij)
                vvwg(count1) = vvwpox(ii) * vvwpox(ij)
-
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 25         
       case (5)
-
          a = 0.00
          b = -0.5384693101056831
          c = 0.5384693101056831
@@ -2604,16 +2603,14 @@ contains
          count1 = 0
          do ii = 1, 5
             do ij = 1, 5
-
                count1 = count1 + 1
                vvr1(count1) = vvnpox(ii); vvr2(count1) = vvnpoy(ij)
                vvwg(count1) = (vvwpox(ii) * vvwpox(ij))
-
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 36
       case (6, 7, 8, 9)
-
          a = 0.6612093864662645
          b = -0.6612093864662645
          c = -0.2386191860831969
@@ -2635,14 +2632,14 @@ contains
          count1 = 0
          do ii = 1, 6
             do ij = 1, 6
-
                count1 = count1 + 1
                vvr1(count1) = vvnpox(ii); vvr2(count1) = vvnpoy(ij)
                vvwg(count1) = vvwpox(ii) * vvwpox(ij)
-
             end do
          end do
-
+#endif
+#endif
+#endif
       end select
       qpoints2d(:, :) = 0.00
 
@@ -3251,6 +3248,7 @@ contains
          vvr1(18) = 0.108103018168071; vvr2(18) = 0.445948490915964; vvr3(18) = 0.7745966692414834; vvwg(18) = 0.223381589678000 * &
             & 0.5555555555555556
 
+#if GPU_MAX_QP_ALL >= 24
       case (4)
          a = -0.3399810435848563
          b = 0.3399810435848563
@@ -3310,6 +3308,7 @@ contains
          vvr1(24) = 0.108103018168071; vvr2(24) = 0.445948490915964; vvr3(24) = 0.8611363115940526; vvwg(24) = 0.223381589678000 * &
             & 0.3478548451374538
 
+#if GPU_MAX_QP_ALL >= 50            
       case (5)
 
          a = 0.00
@@ -3414,6 +3413,7 @@ contains
          vvr1(50) = 0.333333333333333; vvr2(50) = 0.333333333333333; vvr3(50) = 0.9061798459386640; vvwg(50) = 0.201542988584730 * &
             & 0.2369268850561891
 
+#if GPU_MAX_QP_ALL >= 60
       case (6, 7, 8, 9)
 
          a = 0.6612093864662645
@@ -3549,7 +3549,9 @@ contains
             & 0.1713244923791704
          vvr1(60) = 0.333333333333333; vvr2(60) = 0.333333333333333; vvr3(60) = 0.9324695142031521; vvwg(60) = 0.201542988584730 * &
             & 0.1713244923791704
-
+#endif
+#endif
+#endif
       end select
       qpoints(:, :) = 0.00
 !
@@ -3825,6 +3827,7 @@ contains
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 64
       case (4)
          a = -0.3399810435848563
          b = 0.3399810435848563
@@ -3851,6 +3854,7 @@ contains
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 125
       case (5)
 
          a = 0.00
@@ -3880,6 +3884,7 @@ contains
             end do
          end do
 
+#if GPU_MAX_QP_ALL >= 216
       case (6, 7, 8, 9)
 
          a = 0.6612093864662645
@@ -3910,7 +3915,9 @@ contains
                end do
             end do
          end do
-
+#endif
+#endif
+#endif
       end select
       qpoints(:, :) = 0.00
 

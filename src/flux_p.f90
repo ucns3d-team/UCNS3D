@@ -2725,8 +2725,8 @@ contains
                   if ((visc_jump_mode .eq. 1) .and. (br2_yn .ne. 2)) then
                      ! consistent jump term: cell values and the averaged unlimited gradients (also at walls)
                      block
-                        real, dimension(1:gpu_max_nvar, 1:gpu_max_dim) :: jterm
-                        real, dimension(1:gpu_max_dim) :: jnrm
+                        real, dimension(1:gpu_max_nvar, 1:3) :: jterm
+                        real, dimension(1:3) :: jnrm
                         logical :: jok
                         do k = 1, nof_variables - 1
                            lcvgrad(k, 1:3) = (lcvgrad(k, 1:3) + rcvgrad(k, 1:3)) / (2.00)
@@ -3285,8 +3285,8 @@ contains
                   if ((visc_jump_mode .eq. 1) .and. (br2_yn .ne. 2)) then
                      ! consistent jump term: cell values and the averaged unlimited gradients (also at walls)
                      block
-                        real, dimension(1:gpu_max_nvar, 1:gpu_max_dim) :: jterm
-                        real, dimension(1:gpu_max_dim) :: jnrm
+                        real, dimension(1:gpu_max_nvar, 1:2) :: jterm
+                        real, dimension(1:2) :: jnrm
                         logical :: jok
                         do k = 1, nof_variables - 1
                            lcvgrad(k, 1:2) = (lcvgrad(k, 1:2) + rcvgrad(k, 1:2)) / (2.00)
@@ -3859,11 +3859,11 @@ contains
                   if ((visc_jump_mode .eq. 1) .and. (br2_yn .ne. 2)) then
                      ! consistent jump term: cell values and the averaged unlimited gradients (also at walls)
                      block
-                        real, dimension(1:gpu_max_nvar, 1:gpu_max_dim) :: jterm
-                        real, dimension(1:gpu_max_dim) :: jnrm
+                        real, dimension(1:gpu_max_nvar, 1:2) :: jterm
+                        real, dimension(1:2) :: jnrm
                         logical :: jok
                         do k = 1, nof_variables - 1
-                           lcvgrad(k, 1:2) = (lcvgrad(k, 1:2) + rcvgrad(k, 1:2)) / (2.00)
+                           lcvgrad(k, 1:2) = 0.5 * (lcvgrad(k, 1:2) + rcvgrad(k, 1:2))
                         end do
                         jnrm = zero; jnrm(1:2) = nall(1:2)
                         call viscous_consistent_jump(n, i, l, b_code, 2, lcvgrad, jnrm, jterm, jok)
