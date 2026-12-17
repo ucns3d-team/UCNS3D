@@ -2,7 +2,11 @@
 # Select COMPILER=cray|amd|intel|gnu; clean before changing compilers or flags.
 # All partition libraries must be built together with idx_t=64, real_t=32,
 # using the solver's MPI environment. Default solver/MPI integers stay 32-bit.
-# METIS_LINK=static|shared selects partition-library linkage only.
+# Tecplot and the partition libraries (ParMETIS, METIS, GKlib) are linked as
+# static archives with every compiler. Only gnu on macOS defaults to shared
+# libraries. METIS_LINK=shared is still accepted, with METIS_LIB_DIR or
+# METIS_PREFIX pointing at the shared libraries. MPI and system libraries
+# are always taken from the compiler environment.
 # METIS_PREFIX=/path/to/install selects its lib directory; alternatively set
 # METIS_LIB_DIR directly. See README_PARMETIS64.md for compiler examples.
 
@@ -19,7 +23,6 @@ GNU_LIB_ROOT ?= .
 GNU_TECPLOT_LIB ?= $(TECPLOT_LIB)
 MAC_LIB_ROOT ?= .
 MAC_TECPLOT_LIB ?= $(if $(filter static,$(METIS_LINK)),$(TECPLOT_LIB),$(firstword $(wildcard $(MAC_LIB_ROOT)/libtecio.dylib) $(TECPLOT_LIB)))
-EXTRALIBSPATH = /pfs/lustrep1/scratch/project_x/cce_build/local/lib
 
 # Kept as a compatibility check for older build commands. The Fortran kind
 # is fixed to c_int64_t, even when FFLAGS is overridden or this flag omitted.
@@ -28,10 +31,8 @@ ifneq ($(METIS_INDEX_BITS),64)
 $(error Only METIS_INDEX_BITS=64 is supported; use matched 64-bit METIS/ParMETIS libraries)
 endif
 
-# Preserve static Intel/GNU-Linux and shared Cray/AMD/GNU-macOS defaults.
-ifneq ($(filter $(COMPILER),cray amd),)
-METIS_LINK ?= shared
-else ifeq ($(COMPILER):$(UNAME_S),gnu:Darwin)
+# Static archives everywhere, except gnu on macOS which keeps shared libraries.
+ifeq ($(COMPILER):$(UNAME_S),gnu:Darwin)
 METIS_LINK ?= shared
 else
 METIS_LINK ?= static
@@ -50,14 +51,12 @@ endif
 
 # Explicit installation/directory overrides use a flat library directory.
 # Otherwise static libraries use the standard ../bin/lib subdirectories,
-# while shared libraries retain the compiler-profile locations.
+# while shared libraries are looked for in the build directory.
 METIS_PREFIX ?=
 ifneq ($(strip $(METIS_PREFIX)),)
 METIS_LIB_DIR ?= $(METIS_PREFIX)/lib
 else ifeq ($(METIS_LINK),shared)
-ifneq ($(filter $(COMPILER),cray amd),)
-METIS_LIB_DIR ?= $(EXTRALIBSPATH)
-else ifeq ($(COMPILER):$(UNAME_S),gnu:Darwin)
+ifeq ($(COMPILER):$(UNAME_S),gnu:Darwin)
 METIS_LIB_DIR ?= $(MAC_LIB_ROOT)
 else ifeq ($(COMPILER),gnu)
 METIS_LIB_DIR ?= $(GNU_LIB_ROOT)
@@ -105,9 +104,8 @@ FFLAGS = -eZ -s real64 -fbackslash -fopenmp -e 0 -e I -O2 -Dxpu
 
 LINKFLAGS = -fopenmp
 
-LIBS = -L$(EXTRALIBSPATH) -Wl,-Bstatic $(TECPLOT_LIB) -Wl,-Bdynamic \
-       $(PARTITION_LIBS) -lstdc++ -lpthread -lm -ldl -lmpi \
-       -L/opt/cray/pe/cce/15.0.0/cce/x86_64/lib/
+LIBS = -Wl,-Bstatic $(TECPLOT_LIB) -Wl,-Bdynamic \
+       $(PARTITION_LIBS) -lstdc++ -lpthread -lm -ldl -lmpi
 
 else ifeq ($(COMPILER),amd)
 F90 = amdflang
@@ -115,8 +113,6 @@ LD  = $(F90)
 
 # AMD Flang: LUMI gfx90a XPU build, matching the AMD Makefile.
 # Load the AMD/Cray MPICH environment to provide MPICH_DIR and the GTL flags.
-EXTRALIBSPATH = /scratch/project_465003108/HACKATHON/UCNS3D/libst
-
 FFLAGS = -cpp -fdefault-real-8 -fbackslash \
          -fopenmp --offload-arch=gfx90a \
          -O3 -fopenmp-target-fast -Dxpu \
@@ -124,7 +120,7 @@ FFLAGS = -cpp -fdefault-real-8 -fbackslash \
 
 LINKFLAGS = -fopenmp
 
-LIBS = -L$(EXTRALIBSPATH) -Wl,-Bstatic $(TECPLOT_LIB) -Wl,-Bdynamic \
+LIBS = -Wl,-Bstatic $(TECPLOT_LIB) -Wl,-Bdynamic \
        $(PARTITION_LIBS) -lstdc++ -lpthread -lm -ldl -lomp -lmpifort -lmpi \
        $(PE_MPICH_GTL_DIR_amd_gfx90a) $(PE_MPICH_GTL_LIBS_amd_gfx90a)
 
